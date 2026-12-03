@@ -6,7 +6,7 @@ Allocation building blocks for AllocationDimension.
 
 These types compose into the two allocation forms defined by CFDL:
 
-- ``AllocateByStreams``: telemetry-driven allocation, optionally with a FixedRate.
+- ``AllocateByStreams``: telemetry-driven allocation, optionally with a FixedRate or BilledRate.
 - ``AllocateByRules``: distribute spend selected by SpendToAllocate across the
   elements selected by AcrossElements, using an AllocationMethod (proportional
   or even). ForEachElementOf adds a second-level partition for proportional
@@ -77,6 +77,20 @@ class FixedRate:
 
     def to_dict(self) -> dict[str, Any]:
         return {'Type': 'Fixed', 'Value': self.value, 'DefaultElement': self.default_element}
+
+
+class BilledRate:
+    """Billed-rate modifier for AllocateByStreams.
+
+    Derives the allocation rate per line item from the bill. Unlike :class:`FixedRate`,
+    no ``Value`` is emitted — the billing system determines the rate.
+    """
+
+    def __init__(self, default_element: str):
+        self.default_element = default_element
+
+    def to_dict(self) -> dict[str, Any]:
+        return {'Type': 'BilledRate', 'DefaultElement': self.default_element}
 
 
 class ElementCutoff:

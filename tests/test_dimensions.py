@@ -5,7 +5,7 @@ import pytest
 import yaml
 
 from costformation import conditions, dimensions
-from costformation.allocations import AllocationMethod, CostType, ElementCutoff, FixedRate, Granularity
+from costformation.allocations import AllocationMethod, BilledRate, CostType, ElementCutoff, FixedRate, Granularity
 from costformation.core_dimensions import Account, ProductFamily, Service, UsageFamily
 from costformation.global_dimensions import ServiceDisplay
 from costformation.rules import GroupByRule, GroupRule, MetadataRule
@@ -394,6 +394,30 @@ def test_allocation_dimension_to_dict_should_include_rate_on_streams():
         'Streams': ['s1'],
         'Rate': {'Type': 'Fixed', 'Value': 0.1, 'DefaultElement': 'other'},
     }
+
+
+@pytest.mark.unit
+def test_allocation_dimension_to_dict_should_include_billed_rate_on_streams():
+    class BilledStreams(dimensions.AllocationDimension):
+        streams = ['s1']
+        rate = BilledRate(default_element='Unallocated Cost')
+
+    result = BilledStreams().to_dict()
+    assert result['AllocateByStreams'] == {
+        'Streams': ['s1'],
+        'Rate': {'Type': 'BilledRate', 'DefaultElement': 'Unallocated Cost'},
+    }
+
+
+@pytest.mark.unit
+def test_allocation_dimension_should_reject_billed_rate_with_element_cutoff():
+    class BadCombo(dimensions.AllocationDimension):
+        streams = ['s1']
+        rate = BilledRate(default_element='Unallocated Cost')
+        element_cutoff = ElementCutoff(threshold_percent=5)
+
+    with pytest.raises(ValueError, match='element_cutoff is not supported with rate-based'):
+        BadCombo().to_dict()
 
 
 @pytest.mark.unit

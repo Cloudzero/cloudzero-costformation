@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0]
+
+### Added
+- `BilledRate` rate type for `AllocateByStreams`. Derives the allocation rate per line item from the bill; emits `Type: BilledRate` with a `DefaultElement` and no `Value`.
+
 ## [0.3.0]
 
 ### Added
