@@ -5,6 +5,7 @@ import pytest
 
 from costformation.allocations import (
     AllocationMethod,
+    BilledRate,
     CostType,
     ElementCutoff,
     FixedRate,
@@ -13,7 +14,8 @@ from costformation.allocations import (
 )
 from costformation.conditions import Equals, HasValue
 from costformation.core_dimensions import Account, Service
-from costformation.dimensions import AcrossElements, ForEachElementOf, SpendToAllocate
+from costformation.dimensions import AcrossElements, ForEachElementOf, GroupDimension, SpendToAllocate
+from costformation.ref import Ref
 from costformation.rules import GroupByRule, GroupRule
 from costformation.transforms import Lower
 
@@ -64,6 +66,32 @@ def test_fixed_rate_to_dict_should_emit_type_value_and_default_element():
         'Value': 0.5,
         'DefaultElement': 'other',
     }
+
+
+class PricingUnit(GroupDimension):
+    source = Service()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    'pricing_unit,expected_reference',
+    [
+        pytest.param(PricingUnit(), 'User:Defined:PricingUnit', id='group_dimension'),
+        pytest.param(Ref('CZ:AI:__INTERNAL_AI_PRICING_UNIT__'), 'CZ:AI:__INTERNAL_AI_PRICING_UNIT__', id='ref'),
+    ],
+)
+def test_billed_rate_to_dict_should_emit_type_pricing_unit_reference_and_default_element(pricing_unit, expected_reference):
+    assert BilledRate(default_element='Unallocated Cost', pricing_unit=pricing_unit).to_dict() == {
+        'Type': 'BilledRate',
+        'PricingUnit': expected_reference,
+        'DefaultElement': 'Unallocated Cost',
+    }
+
+
+@pytest.mark.unit
+def test_billed_rate_to_dict_should_not_contain_value_key():
+    result = BilledRate(default_element='other', pricing_unit=PricingUnit()).to_dict()
+    assert 'Value' not in result
 
 
 @pytest.mark.unit

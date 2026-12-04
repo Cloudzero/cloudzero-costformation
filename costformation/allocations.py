@@ -6,7 +6,7 @@ Allocation building blocks for AllocationDimension.
 
 These types compose into the two allocation forms defined by CFDL:
 
-- ``AllocateByStreams``: telemetry-driven allocation, optionally with a FixedRate.
+- ``AllocateByStreams``: telemetry-driven allocation, optionally with a FixedRate or BilledRate.
 - ``AllocateByRules``: distribute spend selected by SpendToAllocate across the
   elements selected by AcrossElements, using an AllocationMethod (proportional
   or even). ForEachElementOf adds a second-level partition for proportional
@@ -16,7 +16,10 @@ Both forms optionally take an ElementCutoff to bucket small elements.
 """
 
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from costformation.dimensions import Dimension
 
 
 class AllocationMethod(StrEnum):
@@ -77,6 +80,31 @@ class FixedRate:
 
     def to_dict(self) -> dict[str, Any]:
         return {'Type': 'Fixed', 'Value': self.value, 'DefaultElement': self.default_element}
+
+
+class BilledRate:
+    """Billed-rate modifier for AllocateByStreams.
+
+    Derives the allocation rate per line item from the bill. Unlike :class:`FixedRate`,
+    no ``Value`` is emitted — the billing system determines the rate.
+
+    Args:
+        default_element: Element that receives the unallocated remainder.
+        pricing_unit: Dimension whose value is the number of tokens one unit of billed
+            usage represents (e.g. 1000 for a line billed per 1K tokens). Referenced the
+            same way as a ``source``.
+    """
+
+    def __init__(self, default_element: str, pricing_unit: 'Dimension'):
+        self.default_element = default_element
+        self.pricing_unit = pricing_unit
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            'Type': 'BilledRate',
+            'PricingUnit': self.pricing_unit.get_reference(),
+            'DefaultElement': self.default_element,
+        }
 
 
 class ElementCutoff:

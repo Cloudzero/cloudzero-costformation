@@ -10,6 +10,7 @@ import yaml
 from costformation._source_info import _SourceInfoBlock
 from costformation.allocations import (
     AllocationMethod,
+    BilledRate,
     ElementCutoff,
     FixedRate,
     ProportionalMethod,
@@ -392,7 +393,7 @@ class AllocationDimension(Dimension):
 
     Telemetry (AllocateByStreams):
         streams: List of telemetry stream names.
-        rate: Optional :class:`FixedRate` for rate-based allocation.
+        rate: Optional :class:`FixedRate` or :class:`BilledRate` for rate-based allocation.
               Forbidden with ``element_cutoff``.
 
     Rule-based (AllocateByRules):
@@ -419,7 +420,7 @@ class AllocationDimension(Dimension):
 
     # AllocateByStreams
     streams: list[str] = []
-    rate: FixedRate | None = None
+    rate: FixedRate | BilledRate | None = None
 
     # AllocateByRules
     allocation_method: Union[AllocationMethod, ProportionalMethod, None] = None
