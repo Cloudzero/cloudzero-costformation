@@ -8,6 +8,7 @@ from costformation import conditions, dimensions
 from costformation.allocations import AllocationMethod, BilledRate, CostType, ElementCutoff, FixedRate, Granularity
 from costformation.core_dimensions import Account, ProductFamily, Service, UsageFamily
 from costformation.global_dimensions import ServiceDisplay
+from costformation.ref import Ref
 from costformation.rules import GroupByRule, GroupRule, MetadataRule
 from costformation.transforms import Lower
 
@@ -400,12 +401,16 @@ def test_allocation_dimension_to_dict_should_include_rate_on_streams():
 def test_allocation_dimension_to_dict_should_include_billed_rate_on_streams():
     class BilledStreams(dimensions.AllocationDimension):
         streams = ['s1']
-        rate = BilledRate(default_element='Unallocated Cost')
+        rate = BilledRate(default_element='Unallocated Cost', pricing_unit=Ref('CZ:AI:__INTERNAL_AI_PRICING_UNIT__'))
 
     result = BilledStreams().to_dict()
     assert result['AllocateByStreams'] == {
         'Streams': ['s1'],
-        'Rate': {'Type': 'BilledRate', 'DefaultElement': 'Unallocated Cost'},
+        'Rate': {
+            'Type': 'BilledRate',
+            'PricingUnit': 'CZ:AI:__INTERNAL_AI_PRICING_UNIT__',
+            'DefaultElement': 'Unallocated Cost',
+        },
     }
 
 
@@ -413,7 +418,7 @@ def test_allocation_dimension_to_dict_should_include_billed_rate_on_streams():
 def test_allocation_dimension_should_reject_billed_rate_with_element_cutoff():
     class BadCombo(dimensions.AllocationDimension):
         streams = ['s1']
-        rate = BilledRate(default_element='Unallocated Cost')
+        rate = BilledRate(default_element='Unallocated Cost', pricing_unit=Ref('CZ:AI:__INTERNAL_AI_PRICING_UNIT__'))
         element_cutoff = ElementCutoff(threshold_percent=5)
 
     with pytest.raises(ValueError, match='element_cutoff is not supported with rate-based'):
