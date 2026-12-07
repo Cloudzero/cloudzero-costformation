@@ -408,7 +408,7 @@ def test_allocation_dimension_to_dict_should_include_billed_rate_on_streams():
         'Streams': ['s1'],
         'Rate': {
             'Type': 'BilledRate',
-            'PricingUnit': 'CZ:AI:__INTERNAL_AI_PRICING_UNIT__',
+            'PricingUnit': {'Source': 'CZ:AI:__INTERNAL_AI_PRICING_UNIT__'},
             'DefaultElement': 'Unallocated Cost',
         },
     }

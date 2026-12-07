@@ -83,7 +83,7 @@ class PricingUnit(GroupDimension):
 def test_billed_rate_to_dict_should_emit_type_pricing_unit_reference_and_default_element(pricing_unit, expected_reference):
     assert BilledRate(default_element='Unallocated Cost', pricing_unit=pricing_unit).to_dict() == {
         'Type': 'BilledRate',
-        'PricingUnit': expected_reference,
+        'PricingUnit': {'Source': expected_reference},
         'DefaultElement': 'Unallocated Cost',
     }
 

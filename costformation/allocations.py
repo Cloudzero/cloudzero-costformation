@@ -92,7 +92,7 @@ class BilledRate:
         default_element: Element that receives the unallocated remainder.
         pricing_unit: Dimension whose value is the number of tokens one unit of billed
             usage represents (e.g. 1000 for a line billed per 1K tokens). Referenced the
-            same way as a ``source``.
+            same way as a ``source``, and rendered as ``PricingUnit: {Source: ...}``.
     """
 
     def __init__(self, default_element: str, pricing_unit: 'Dimension'):
@@ -102,7 +102,7 @@ class BilledRate:
     def to_dict(self) -> dict[str, Any]:
         return {
             'Type': 'BilledRate',
-            'PricingUnit': self.pricing_unit.get_reference(),
+            'PricingUnit': {'Source': self.pricing_unit.get_reference()},
             'DefaultElement': self.default_element,
         }
 
