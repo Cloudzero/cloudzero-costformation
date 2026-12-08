@@ -16,10 +16,7 @@ Both forms optionally take an ElementCutoff to bucket small elements.
 """
 
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from costformation.dimensions import Dimension
+from typing import Any
 
 
 class AllocationMethod(StrEnum):
@@ -90,21 +87,13 @@ class BilledRate:
 
     Args:
         default_element: Element that receives the unallocated remainder.
-        pricing_unit: Dimension whose value is the number of tokens one unit of billed
-            usage represents (e.g. 1000 for a line billed per 1K tokens). Referenced the
-            same way as a ``source``, and rendered as ``PricingUnit: {Source: ...}``.
     """
 
-    def __init__(self, default_element: str, pricing_unit: 'Dimension'):
+    def __init__(self, default_element: str):
         self.default_element = default_element
-        self.pricing_unit = pricing_unit
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            'Type': 'BilledRate',
-            'PricingUnit': {'Source': self.pricing_unit.get_reference()},
-            'DefaultElement': self.default_element,
-        }
+        return {'Type': 'BilledRate', 'DefaultElement': self.default_element}
 
 
 class ElementCutoff:

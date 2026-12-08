@@ -12,10 +12,9 @@ from costformation.allocations import (
     Granularity,
     ProportionalMethod,
 )
-from costformation.conditions import Contains, Equals, HasValue
-from costformation.core_dimensions import Account, PricingUnit, Service
-from costformation.dimensions import AcrossElements, ForEachElementOf, GroupDimension, SpendToAllocate
-from costformation.ref import Ref
+from costformation.conditions import Equals, HasValue
+from costformation.core_dimensions import Account, Service
+from costformation.dimensions import AcrossElements, ForEachElementOf, SpendToAllocate
 from costformation.rules import GroupByRule, GroupRule
 from costformation.transforms import Lower
 
@@ -68,34 +67,12 @@ def test_fixed_rate_to_dict_should_emit_type_value_and_default_element():
     }
 
 
-class TokensPerBilledUnit(GroupDimension):
-    source = PricingUnit()
-    rules = [
-        GroupRule(name='1000', condition=Contains('1K tokens')),
-        GroupRule(name='1000000', condition=Contains('1M tokens')),
-    ]
-
-
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    'pricing_unit,expected_reference',
-    [
-        pytest.param(TokensPerBilledUnit(), 'User:Defined:TokensPerBilledUnit', id='group_dimension'),
-        pytest.param(Ref('CZ:AI:__INTERNAL_AI_PRICING_UNIT__'), 'CZ:AI:__INTERNAL_AI_PRICING_UNIT__', id='ref'),
-    ],
-)
-def test_billed_rate_to_dict_should_emit_type_pricing_unit_reference_and_default_element(pricing_unit, expected_reference):
-    assert BilledRate(default_element='Unallocated Cost', pricing_unit=pricing_unit).to_dict() == {
+def test_billed_rate_to_dict_should_emit_type_and_default_element_without_value():
+    assert BilledRate(default_element='Unallocated Cost').to_dict() == {
         'Type': 'BilledRate',
-        'PricingUnit': {'Source': expected_reference},
         'DefaultElement': 'Unallocated Cost',
     }
-
-
-@pytest.mark.unit
-def test_billed_rate_to_dict_should_not_contain_value_key():
-    result = BilledRate(default_element='other', pricing_unit=TokensPerBilledUnit()).to_dict()
-    assert 'Value' not in result
 
 
 @pytest.mark.unit
