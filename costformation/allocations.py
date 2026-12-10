@@ -85,6 +85,9 @@ class BilledRate:
     Derives the allocation rate per line item from the bill. Unlike :class:`FixedRate`,
     no ``Value`` is emitted — the billing system determines the rate.
 
+    Internal: used by CloudZero-provisioned AI allocation dimensions; not supported for
+    customer definitions.
+
     Args:
         default_element: Element that receives the unallocated remainder.
     """

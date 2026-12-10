@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.4.0]
 
 ### Added
-- `BilledRate(default_element)` rate type for `AllocateByStreams`. Derives the allocation rate per line item from the bill; emits `Type: BilledRate`, a `DefaultElement`, and no `Value`.
+- `BilledRate(default_element)` rate type for `AllocateByStreams`. Derives the allocation rate per line item from the bill; emits `Type: BilledRate`, a `DefaultElement`, and no `Value`. Internal: used by CloudZero-provisioned AI allocation dimensions; not supported for customer definitions.
 
 ## [0.3.0]
 
