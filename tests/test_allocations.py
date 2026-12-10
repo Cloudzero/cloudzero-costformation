@@ -5,6 +5,7 @@ import pytest
 
 from costformation.allocations import (
     AllocationMethod,
+    BilledRate,
     CostType,
     ElementCutoff,
     FixedRate,
@@ -63,6 +64,14 @@ def test_fixed_rate_to_dict_should_emit_type_value_and_default_element():
         'Type': 'Fixed',
         'Value': 0.5,
         'DefaultElement': 'other',
+    }
+
+
+@pytest.mark.unit
+def test_billed_rate_to_dict_should_emit_type_and_default_element_without_value():
+    assert BilledRate(default_element='Unallocated Cost').to_dict() == {
+        'Type': 'BilledRate',
+        'DefaultElement': 'Unallocated Cost',
     }
 
 

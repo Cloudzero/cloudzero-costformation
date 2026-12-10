@@ -10,6 +10,7 @@ Supports building dimensions with rules using Python expressions.
 
 from costformation.allocations import (
     AllocationMethod,
+    BilledRate,
     CostType,
     ElementCutoff,
     FixedRate,
@@ -120,7 +121,7 @@ from costformation.transforms import (
     Upper,
 )
 
-__version__ = '0.3.0'
+__version__ = '0.4.0'
 
 __all__ = [
     # Conditions - Logical
@@ -159,6 +160,7 @@ __all__ = [
     'Granularity',
     'CostType',
     'FixedRate',
+    'BilledRate',
     'ElementCutoff',
     # Core Dimensions
     'Tag',
