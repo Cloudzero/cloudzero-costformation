@@ -268,16 +268,76 @@ def test_group_dimension_evaluate_should_fire_rule_whose_condition_supplies_its_
 @pytest.mark.unit
 def test_group_dimension_evaluate_should_apply_transforms_to_each_list_source_value():
     # When dim has source=[a, b] AND transforms=[X], production CFDL applies X
-    # to *each* source value independently (not just the first). Rules then see
-    # both transformed values for any sourceless conditions.
+    # to *each* source value independently (not just the first). Sourceless
+    # conditions OR across all of them, each seeing its transformed value.
+    class MultiSourceDim(dimensions.GroupDimension):
+        source = [Service(), Account()]
+        transforms = [Lower()]
+        rules = [GroupRule('matched', conditions.Contains('aws'))]
+
+    # 'aws' only matches once Account's 'AWS-account-123' is lowered.
+    assert MultiSourceDim.evaluate({'Service': 'EC2', 'Account': 'AWS-account-123'}) == 'matched'
+
+
+@pytest.mark.unit
+def test_group_dimension_evaluate_should_not_apply_dimension_transforms_to_explicitly_sourced_list_member():
+    # Production keys each source reference by (source, transforms): a condition naming
+    # Account itself reads the raw value, even though Account is one of the dim's sources.
     class MultiSourceDim(dimensions.GroupDimension):
         source = [Service(), Account()]
         transforms = [Lower()]
         rules = [GroupRule('matched', conditions.Contains('aws', source=Account()))]
 
-    # Without the fix, only Service was lowered; Account stayed uppercase and the
-    # Contains('aws') would miss 'AWS-account-123'.
-    assert MultiSourceDim.evaluate({'Service': 'EC2', 'Account': 'AWS-account-123'}) == 'matched'
+    assert MultiSourceDim.evaluate({'Service': 'EC2', 'Account': 'AWS-account-123'}) is None
+    assert MultiSourceDim.evaluate({'Service': 'EC2', 'Account': 'aws-account-123'}) == 'matched'
+
+
+class _LoweredService(dimensions.GroupDimension):
+    """CP-53618 repro: dim-level Lower plus rules that name the dim's own source."""
+
+    source = Service()
+    transforms = [Lower()]
+    rules = [
+        GroupRule('explicit-source condition', Service().equals('AmazonEC2')),
+        GroupRule('sourceless condition', conditions.Equals('amazons3')),
+        GroupByRule(source=Service()),
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    'service, expected',
+    [
+        pytest.param('AmazonEC2', 'explicit-source condition', id='explicit-source-condition-reads-raw-value'),
+        pytest.param('AmazonS3', 'sourceless condition', id='sourceless-condition-reads-transformed-value'),
+        pytest.param('CoreWeave', 'CoreWeave', id='group-by-on-dim-source-emits-raw-value'),
+    ],
+)
+def test_group_dimension_evaluate_should_scope_dimension_transforms_to_dimension_source(service, expected):
+    assert _LoweredService.evaluate({'Service': service}) == expected
+
+
+@pytest.mark.unit
+def test_group_dimension_evaluate_should_not_apply_dimension_transforms_to_rule_with_own_source():
+    class RuleSourced(dimensions.GroupDimension):
+        source = Service()
+        transforms = [Lower()]
+        rules = [GroupRule('ec2', conditions.Equals('AmazonEC2'), source=Service())]
+
+    assert RuleSourced.evaluate({'Service': 'AmazonEC2'}) == 'ec2'
+    assert RuleSourced.evaluate({'Service': 'amazonec2'}) is None
+
+
+@pytest.mark.unit
+def test_group_dimension_evaluate_should_emit_transformed_value_for_nameless_sourceless_group_rule():
+    # A nameless GroupRule with no own source emits the dim source's value, which
+    # carries the dim-level transforms.
+    class Nameless(dimensions.GroupDimension):
+        source = Service()
+        transforms = [Lower()]
+        rules = [GroupRule('', conditions.HasValue())]
+
+    assert Nameless.evaluate({'Service': 'AmazonEC2'}) == 'amazonec2'
 
 
 @pytest.mark.unit
