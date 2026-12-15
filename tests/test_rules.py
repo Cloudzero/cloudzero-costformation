@@ -101,9 +101,18 @@ def test_group_rule_evaluate_should_use_condition_source_when_no_dim_or_rule_sou
 def test_group_rule_evaluate_with_empty_name_should_return_transformed_source_value():
     # CFDL: name='' on a Group rule means "use the (transformed) source value as the
     # dynamic group name" — folds GroupBy-with-gating into a single rule. Note the
-    # condition runs against the post-transform value.
-    rule = GroupRule('', Equals('snowflakecompute', source=Service()), source=Service(), transforms=[Lower()])
+    # sourceless condition runs against the post-transform value.
+    rule = GroupRule('', Equals('snowflakecompute'), source=Service(), transforms=[Lower()])
     assert rule.evaluate({'Service': 'SnowflakeCompute'}, None) == 'snowflakecompute'
+
+
+@pytest.mark.unit
+def test_group_rule_evaluate_should_not_apply_rule_transforms_to_condition_naming_a_source():
+    # Production keys each source reference by (source, transforms): a condition
+    # that names the rule's source reads the raw value, not the rule-transformed one.
+    rule = GroupRule('', Equals('snowflakecompute', source=Service()), source=Service(), transforms=[Lower()])
+    assert rule.evaluate({'Service': 'SnowflakeCompute'}, None) is None
+    assert rule.evaluate({'Service': 'snowflakecompute'}, None) == 'snowflakecompute'
 
 
 @pytest.mark.unit

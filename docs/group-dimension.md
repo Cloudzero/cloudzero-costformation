@@ -15,7 +15,7 @@ from costformation import Account, BeginsWith, Equals, GroupDimension, GroupRule
 class Environment(GroupDimension):
     name = 'Environment Classification'      # optional display name
     source = Tag('Environment')               # upstream source
-    transforms = [Lower()]                    # applied before rules
+    transforms = [Lower()]                    # applied to the dimension's source for sourceless conditions
     rules = [
         GroupRule(name='production', condition=BeginsWith('prod')),
         GroupRule(name='development', condition=BeginsWith('dev') | Equals('test')),
@@ -32,7 +32,7 @@ class Environment(GroupDimension):
 | `name` | `str \| None` | Optional display name emitted as YAML `Name:`. Defaults to the class name. |
 | `description` | `str \| None` | Optional text emitted as YAML `Description:`, shown when users hover over the dimension in CloudZero. |
 | `source` | `Dimension \| list[Dimension] \| None` | Upstream source(s). If a list, the first is the primary source used for sourceless conditions; all are declared as dependencies. |
-| `transforms` | `list[Transform]` | Applied to the source value before rule evaluation. |
+| `transforms` | `list[Transform]` | Applied only to the dimension's own source reference, which sourceless conditions and rules without a source of their own read. A rule or condition that names a source reads it raw, even when it is the dimension's source. |
 | `rules` | `list[Rule]` | Any concrete `Rule` subclass (`GroupRule`, `GroupByRule`, `MetadataRule`); evaluated in order, first non-`None` result wins. |
 | `default_value` | `str \| None` | Returned when no rule matches. If unset, unmatched evaluation returns `None`. |
 | `child` | `Dimension \| None` | Hierarchical child dimension (emitted as YAML `Child:`). |
@@ -62,14 +62,22 @@ The same helpers are available on every `Dimension` subclass (core, global, grou
 
 `GroupDimension.evaluate(data)` runs as follows:
 
-1. If `source` and `transforms` are both set, apply transforms to `data[primary_source.get_id()]` in a local copy of `data`.
-2. Walk `rules` in order. Each rule sees the (possibly transformed) data and the primary source:
+1. Walk `rules` in order. Each rule receives the dimension's source as a fallback for sourceless conditions:
    - **`GroupRule`** — evaluates its condition; if True, returns `rule.name`.
-   - **`GroupByRule`** — returns the dynamic group name (source value, post-transform).
+   - **`GroupByRule`** — returns the dynamic group name (its own source's value, with its own transforms).
    - **`MetadataRule`** — returns the matched substring or hierarchical-pattern output.
-3. If no rule matches, returns `default_value` (or `None` if unset).
+2. If no rule matches, returns `default_value` (or `None` if unset).
 
-Rules are skipped if the dimension has no `source` set and the rule itself doesn't carry a source override.
+A dimension with no `source` still runs its rules: rules and conditions that name a source of their own evaluate normally, and a sourceless condition with nothing to fall back on raises `ValueError`.
+
+### Transform scope
+
+As in production CFDL, each level's `transforms` apply only to that level's own source, and a level's own source replaces the inherited one along with its transforms:
+
+- **Dimension** `transforms` reach sourceless conditions, and rules without a `source` of their own.
+- **Rule** `transforms` reach that rule's sourceless conditions, a `GroupByRule`'s output, and a nameless `GroupRule`'s output. A rule with `transforms` but no `source` ignores them.
+- **Condition** `transforms` apply to the condition's own `source` / `sources`. A sourceless condition ignores them.
+- A rule or condition that names a source reads its raw value plus only its own transforms, even when it names the same dimension as the level above.
 
 See [rules.md](rules.md) for each rule type in detail.
 

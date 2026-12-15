@@ -340,6 +340,73 @@ def test_group_dimension_evaluate_should_emit_transformed_value_for_nameless_sou
     assert Nameless.evaluate({'Service': 'AmazonEC2'}) == 'amazonec2'
 
 
+# The four tests below mirror dimensions published to a CloudZero test org, whose
+# production results are noted per test. A level's Transforms apply only to that
+# level's own Source; Transforms on a level without a Source are ignored.
+
+
+@pytest.mark.unit
+def test_group_dimension_evaluate_should_not_apply_rule_transforms_to_explicitly_sourced_condition():
+    # Production: read-raw.
+    class RuleTransformsExplicitCondition(dimensions.GroupDimension):
+        rules = [
+            GroupRule('read-raw', Service().equals('AmazonEC2'), source=Service(), transforms=[Lower()]),
+            GroupRule('read-lowered', Service().equals('amazonec2'), source=Service(), transforms=[Lower()]),
+        ]
+        default_value = 'other'
+
+    assert RuleTransformsExplicitCondition.evaluate({'Service': 'AmazonEC2'}) == 'read-raw'
+
+
+@pytest.mark.unit
+def test_group_dimension_evaluate_should_ignore_rule_transforms_when_rule_has_no_source():
+    # Production: read-raw.
+    class RuleTransformsNoSource(dimensions.GroupDimension):
+        source = Service()
+        rules = [
+            GroupRule('read-raw', conditions.Equals('AmazonEC2'), transforms=[Lower()]),
+            GroupRule('read-lowered', conditions.Equals('amazonec2'), transforms=[Lower()]),
+        ]
+        default_value = 'other'
+
+    assert RuleTransformsNoSource.evaluate({'Service': 'AmazonEC2'}) == 'read-raw'
+
+
+@pytest.mark.unit
+def test_group_dimension_evaluate_should_apply_group_by_transforms_to_sourceless_gating_condition():
+    # Production: amazonec2 (the gate and the output both see the lowered value).
+    class GroupBySourcelessGate(dimensions.GroupDimension):
+        rules = [
+            GroupByRule(source=Service(), transforms=[Lower()], conditions=[conditions.Equals('amazonec2')]),
+            GroupRule('gate-read-raw', Service().equals('AmazonEC2')),
+        ]
+        default_value = 'other'
+
+    assert GroupBySourcelessGate.evaluate({'Service': 'AmazonEC2'}) == 'amazonec2'
+
+
+@pytest.mark.unit
+def test_group_dimension_evaluate_should_ignore_condition_transforms_when_condition_has_no_source():
+    # Production: read-raw.
+    class ConditionTransformsNoSource(dimensions.GroupDimension):
+        source = Service()
+        rules = [
+            GroupRule('read-raw', conditions.Equals('AmazonEC2', transforms=[Lower()])),
+            GroupRule('read-lowered', conditions.Equals('amazonec2', transforms=[Lower()])),
+        ]
+        default_value = 'other'
+
+    assert ConditionTransformsNoSource.evaluate({'Service': 'AmazonEC2'}) == 'read-raw'
+
+
+@pytest.mark.unit
+def test_group_dimension_evaluate_should_emit_rule_transformed_value_for_nameless_sourced_group_rule():
+    class Nameless(dimensions.GroupDimension):
+        rules = [GroupRule('', conditions.HasValue(), source=Service(), transforms=[Lower()])]
+
+    assert Nameless.evaluate({'Service': 'AmazonEC2'}) == 'amazonec2'
+
+
 @pytest.mark.unit
 def test_group_dimension_evaluate_should_skip_transforms_when_source_value_missing():
     class Transformed(dimensions.GroupDimension):

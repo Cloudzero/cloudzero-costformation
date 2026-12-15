@@ -138,20 +138,22 @@ class ReferenceOnlyDimension(Dimension):
         )
 
 
-class _TransformedDimSource(ReferenceOnlyDimension):
-    """Evaluation-only stand-in for a GroupDimension's source with its dim-level transforms.
+class _TransformedSource(ReferenceOnlyDimension):
+    """Evaluation-only stand-in for a source read through one level's transforms.
 
-    ``GroupDimension.evaluate`` passes this to rules as the fallback source, with
-    the transformed value stored in the evaluation data under :meth:`get_id`.
-    That id cannot collide with a real dimension id, so rules and conditions
-    that name the underlying source read its raw value instead.
+    ``GroupDimension.evaluate`` and Group/GroupBy rules pass this to the next
+    level down as the fallback source, with the transformed value stored in the
+    evaluation data under :meth:`get_id`. That id cannot collide with a real
+    dimension id, so rules and conditions that name the underlying source read
+    its raw value instead. ``scope`` keeps dimension- and rule-level ids apart.
     """
 
-    def __init__(self, source: Dimension):
+    def __init__(self, source: Dimension, scope: str):
         self.source = source
+        self.scope = scope
 
     def get_id(self) -> str:
-        return f'<dim-transformed>{self.source.get_id()}'
+        return f'<{self.scope}-transformed>{self.source.get_id()}'
 
     def get_reference(self) -> str:
         return self.source.get_reference()
@@ -283,7 +285,7 @@ class GroupDimension(Dimension, _SourceInfoBlock):
     ) -> tuple[dict[str, Any], list[Dimension | None]]:
         """Return ``data`` and fallback sources that carry the dimension-level transforms.
 
-        Each dim source is replaced by a :class:`_TransformedDimSource` whose value
+        Each dim source is replaced by a :class:`_TransformedSource` whose value
         (the source's value with ``self.transforms`` applied) is stored under a
         private key. The source's own key in ``data`` stays raw, so rules and
         conditions that name the source themselves never see these transforms.
@@ -296,7 +298,7 @@ class GroupDimension(Dimension, _SourceInfoBlock):
             if source is None:
                 fallbacks.append(None)
                 continue
-            fallback = _TransformedDimSource(source)
+            fallback = _TransformedSource(source, 'dim')
             value = data.get(source.get_id())
             if value is not None:
                 for transform in self.transforms:
