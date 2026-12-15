@@ -60,7 +60,7 @@ GroupRule(
 | `source` | Optional single-source override. When set, sourceless conditions in this rule resolve against it instead of the dimension's source. |
 | `sources` | Optional multi-source override (emitted as YAML `Sources:`). The first source is used as the primary for sourceless conditions. |
 | `coalesce_sources` | With `sources`, emits `CoalesceSources: true` so CFDL uses the first non-null value across sources. |
-| `transforms` | Transforms applied to the source value before evaluating the condition (in addition to any dimension-level transforms). |
+| `transforms` | Applied to the rule's own `source` / `sources` value, which sourceless conditions read. Conditions that name a source read it raw. Ignored when the rule has no source of its own; dimension-level transforms never apply to a rule that has one. |
 
 ### Example
 
@@ -116,7 +116,7 @@ Exactly one of `source` or `sources` must be specified.
 | `source` | Single dimension, or a list of dimensions for use with multi-placeholder `format` (`'{0} - {1}'`). |
 | `sources` | Multiple sources. Without `coalesce_sources`, each produces its own group. With `coalesce_sources=True`, sources are tried in order and the first non-null is used. |
 | `coalesce_sources` | See above. |
-| `transforms` | Applied to the source value before producing the group name. |
+| `transforms` | Applied to the source value before producing the group name. Sourceless gating conditions read the transformed value; conditions that name a source read it raw. |
 | `conditions` | Gating conditions — if any is false, the rule produces no group. |
 | `format` | Optional format string (e.g., `'svc: {0}'`) applied to the final group name. |
 
