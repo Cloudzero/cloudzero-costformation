@@ -69,10 +69,11 @@ class Rule(_SourceInfoBase, ABC):
     primary source is supplied as a *fallback* (``dim_source``) and is only used
     when the rule has no source of its own.
 
-    **Transforms.** Rule-level ``transforms`` apply only to the rule's own source
+    **Transforms.** Rule-level ``transforms`` apply only to the rule's source
     reference, which sourceless conditions read. Conditions that name a source
-    read it raw. A rule with ``transforms`` but no source of its own ignores
-    them, as production does.
+    read it raw. A rule with ``transforms`` but no source of its own inherits the
+    dimension's source and applies its transforms to it in place of the
+    dimension's transforms (replace, not stack), as production does.
     """
 
     _TYPE: str = ''
@@ -114,8 +115,9 @@ class GroupRule(_SourceInfoBlock, Rule):
         source: Optional single-source override (overrides dimension source for sourceless conditions).
         sources: Optional multi-source override; first source is primary for sourceless conditions.
         coalesce_sources: With ``sources``, emit ``CoalesceSources: True``.
-        transforms: Transforms applied to the rule's own source value, which sourceless
-            conditions read. Ignored when the rule has no source of its own.
+        transforms: Transforms applied to the rule's source value, which sourceless
+            conditions read. Without a source of its own, the rule applies them to the
+            inherited dimension source, replacing the dimension's transforms.
     """
 
     _TYPE = 'Group'
@@ -150,22 +152,27 @@ class GroupRule(_SourceInfoBlock, Rule):
     def evaluate(self, data: dict[str, Any], dim_source: 'Dimension | None') -> str | None:
         """Evaluate this rule against ``data``; return the produced group name on match, else None.
 
-        Rule-level transforms apply only to the rule's own source: sourceless
+        Rule-level transforms apply only to the rule's source: sourceless
         conditions read the transformed value, while conditions that name a source
-        read it raw. Without a source of its own, the rule ignores its transforms
-        and passes ``dim_source`` through unchanged (production CFDL inherits the
-        parent's whole source definition in that case).
+        read it raw. Without a source of its own, the rule inherits ``dim_source``;
+        with no transforms of its own it passes ``dim_source`` through unchanged.
 
         When ``self.name`` is non-empty, that's the produced name. When ``self.name`` is
         empty, the rule produces the (possibly transformed) source value as a dynamic
         name — a CFDL convention used to fold "GroupBy with a gating condition" into a
         single Group rule.
         """
+        from costformation.dimensions import _raw_source
+
         own_source = self._first_source_dimension()
         effective_source = own_source or dim_source
+        # A sourceless rule with its own transforms inherits the dimension's source, but its
+        # transforms *replace* the dimension's rather than stacking on them, so they apply to
+        # the raw value. Same as an explicit Source overriding all source properties (CP-53674).
+        transformed_source = own_source or _raw_source(dim_source)
         evaluation_data = data
-        if own_source is not None and self.transforms:
-            evaluation_data, effective_source = _apply_rule_transforms(data, own_source, self.transforms)
+        if transformed_source is not None and self.transforms:
+            evaluation_data, effective_source = _apply_rule_transforms(data, transformed_source, self.transforms)
         if not self.condition.evaluate(evaluation_data, effective_source):
             return None
         if self.name:

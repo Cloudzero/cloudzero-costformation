@@ -102,18 +102,29 @@ class _ValueCondition(Condition, Generic[T]):
         making the result NULL. We model that by returning ``None`` once any
         Split in the chain produces ``''`` — subsequent transforms are not
         applied (NULL propagates through ``LOWER`` etc. in Snowflake).
-
-        Transforms apply only to the condition's own ``source`` / ``sources``.
-        A sourceless condition ignores them and reads the rule's (or
-        dimension's) source reference unchanged, as production does.
         """
-        if not self.transforms or (self.source is None and not self.sources):
+        if not self.transforms:
             return value
         for t in self.transforms:
             value = t.apply(value)
             if isinstance(t, Split) and value == '':
                 return None
         return value
+
+    def _inherited_source(self, source: Optional['Dimension']) -> Optional['Dimension']:
+        """Return the source a sourceless condition reads from the rule's (or dimension's) ``source``.
+
+        Without transforms of its own, the condition reads the parent's source reference,
+        parent transforms included. With its own ``transforms``, it still inherits the
+        parent's source, but its transforms *replace* the parent's rather than stacking
+        on them, so they apply to the raw value. This mirrors production CFDL, where an
+        explicit ``Source`` likewise overrides all source properties (CP-53674).
+        """
+        if not self.transforms:
+            return source
+        from costformation.dimensions import _raw_source
+
+        return _raw_source(source)
 
 
 class _SourcedCondition(_ValueCondition[T]):
@@ -154,7 +165,7 @@ class _SourcedCondition(_ValueCondition[T]):
                 if self._matches(transformed):
                     return True
             return False
-        actual_source = self.source or source
+        actual_source = self.source or self._inherited_source(source)
         if actual_source is None:
             raise ValueError(f'{self._yaml_key} requires a source dimension for evaluation')
         actual_value = data.get(actual_source.get_id())
@@ -480,7 +491,7 @@ class HasValue(_ValueCondition[bool]):
         if self.sources:
             has_val = any(self._resolved_has_value(data.get(s.get_id())) for s in self.sources)
         else:
-            actual_source = self.source or source
+            actual_source = self.source or self._inherited_source(source)
             if actual_source is None:
                 raise ValueError('HasValue requires a source dimension for evaluation')
             has_val = self._resolved_has_value(data.get(actual_source.get_id()))
