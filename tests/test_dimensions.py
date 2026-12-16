@@ -442,6 +442,50 @@ def test_group_dimension_evaluate_should_clear_dimension_transforms_with_sourcel
     assert RuleEmptyTransforms.evaluate({'Service': 'Amazon-EC2'}) == 'cleared'
 
 
+def _set_transforms(rule):
+    rule.transforms = [Lower()]
+
+
+def _append_transforms(rule):
+    rule.transforms.append(Lower())
+
+
+_MUTATE_TRANSFORMS = [
+    pytest.param(_set_transforms, id='set-after-construction'),
+    pytest.param(_append_transforms, id='appended-after-construction'),
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('mutate', _MUTATE_TRANSFORMS)
+def test_group_dimension_evaluate_should_apply_sourceless_rule_transforms_added_after_construction(mutate):
+    rule = GroupRule('replaced', conditions.Equals('amazon-ec2'))
+    mutate(rule)
+
+    class RuleTransformsAddedLater(dimensions.GroupDimension):
+        source = Service()
+        transforms = [Split('-', 0)]
+        rules = [rule]
+        default_value = 'other'
+
+    assert rule.to_dict()['Transforms'] == [Lower().to_dict()]
+    assert RuleTransformsAddedLater.evaluate({'Service': 'Amazon-EC2'}) == 'replaced'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('mutate', _MUTATE_TRANSFORMS)
+def test_group_dimension_evaluate_should_apply_sourced_rule_transforms_added_after_construction(mutate):
+    rule = GroupRule('ec2', conditions.Equals('amazonec2'), source=Service())
+    mutate(rule)
+
+    class SourcedRuleTransformsAddedLater(dimensions.GroupDimension):
+        rules = [rule]
+        default_value = 'other'
+
+    assert rule.to_dict()['Transforms'] == [Lower().to_dict()]
+    assert SourcedRuleTransformsAddedLater.evaluate({'Service': 'AmazonEC2'}) == 'ec2'
+
+
 class _ConditionEmptyTransformsUnderDimension(dimensions.GroupDimension):
     source = Service()
     transforms = [Split('-', 0)]

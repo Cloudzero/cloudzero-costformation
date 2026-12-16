@@ -138,10 +138,15 @@ class GroupRule(_SourceInfoBlock, Rule):
             coalesce_sources=coalesce_sources,
             transforms=transforms,
         )
-        # Presence, not truthiness: an explicit ``transforms=[]`` clears the inherited transforms (CP-53674).
-        self._has_own_transforms = transforms is not None
+        self._transforms_given = transforms is not None
         self.name = name
         self.condition = condition
+
+    @property
+    def _has_own_transforms(self) -> bool:
+        # Presence, not truthiness: an explicit ``transforms=[]`` clears the inherited transforms (CP-53674).
+        # Read the current list too, so transforms set or appended after construction still apply.
+        return self._transforms_given or bool(self.transforms)
 
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {'Type': self._TYPE}
