@@ -159,6 +159,11 @@ class _TransformedSource(ReferenceOnlyDimension):
         return self.source.get_reference()
 
 
+def _raw_source(source: Dimension | None) -> Dimension | None:
+    """Return the untransformed source behind a :class:`_TransformedSource` fallback, else ``source``."""
+    return source.source if isinstance(source, _TransformedSource) else source
+
+
 class CoreDimension(ReferenceOnlyDimension):
     """Core dimensions - cloud provider primitives that are never defined in CostFormation YAML
 

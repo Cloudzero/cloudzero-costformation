@@ -60,7 +60,7 @@ GroupRule(
 | `source` | Optional single-source override. When set, sourceless conditions in this rule resolve against it instead of the dimension's source. |
 | `sources` | Optional multi-source override (emitted as YAML `Sources:`). The first source is used as the primary for sourceless conditions. |
 | `coalesce_sources` | With `sources`, emits `CoalesceSources: true` so CFDL uses the first non-null value across sources. |
-| `transforms` | Applied to the rule's own `source` / `sources` value, which sourceless conditions read. Conditions that name a source read it raw. Ignored when the rule has no source of its own; dimension-level transforms never apply to a rule that has one. |
+| `transforms` | Applied to the rule's own `source` / `sources` value, which sourceless conditions read. Conditions that name a source read it raw. When the rule has no source of its own, applied to the inherited dimension source in place of the dimension's transforms (they replace, not stack), and an explicit empty list (`transforms=[]`) clears the dimension's transforms while omitting `transforms` inherits them; dimension-level transforms never apply to a rule that has a source. |
 
 ### Example
 

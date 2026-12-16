@@ -72,12 +72,24 @@ A dimension with no `source` still runs its rules: rules and conditions that nam
 
 ### Transform scope
 
-As in production CFDL, each level's `transforms` apply only to that level's own source, and a level's own source replaces the inherited one along with its transforms:
+As in production CFDL, each level's `transforms` apply only to that level's source, and a level's own source replaces the inherited one along with its transforms. A level with `transforms` but no `source` inherits the parent's source, and its `transforms` replace the parent's rather than stacking on them:
 
 - **Dimension** `transforms` reach sourceless conditions, and rules without a `source` of their own.
-- **Rule** `transforms` reach that rule's sourceless conditions, a `GroupByRule`'s output, and a nameless `GroupRule`'s output. A rule with `transforms` but no `source` ignores them.
-- **Condition** `transforms` apply to the condition's own `source` / `sources`. A sourceless condition ignores them.
+- **Rule** `transforms` reach that rule's sourceless conditions, a `GroupByRule`'s output, and a nameless `GroupRule`'s output. A rule with `transforms` but no `source` applies them to the dimension's source in place of the dimension's transforms.
+- **Condition** `transforms` apply to the condition's own `source` / `sources`. A sourceless condition applies them to the inherited source in place of the parent's transforms.
 - A rule or condition that names a source reads its raw value plus only its own transforms, even when it names the same dimension as the level above.
+
+On a sourceless rule or condition, an explicit empty list (`transforms=[]`) clears the parent's transforms, while omitting `transforms` inherits them.
+
+```python
+class Provider(GroupDimension):
+    source = CloudProvider()
+    transforms = [Upper()]                    # read by rules without their own transforms
+    rules = [
+        GroupRule('aws', Equals('aws'), transforms=[Lower()]),  # replaces Upper: reads CloudProvider lowercased
+        GroupRule('gcp', Equals('GCP')),                        # inherits Upper
+    ]
+```
 
 See [rules.md](rules.md) for each rule type in detail.
 

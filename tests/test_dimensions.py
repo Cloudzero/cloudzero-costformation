@@ -9,7 +9,7 @@ from costformation.allocations import AllocationMethod, BilledRate, CostType, El
 from costformation.core_dimensions import Account, ProductFamily, Service, UsageFamily
 from costformation.global_dimensions import ServiceDisplay
 from costformation.rules import GroupByRule, GroupRule, MetadataRule
-from costformation.transforms import Lower
+from costformation.transforms import Clean, Lower, Split
 
 
 class _TestGroup(dimensions.GroupDimension):
@@ -340,9 +340,10 @@ def test_group_dimension_evaluate_should_emit_transformed_value_for_nameless_sou
     assert Nameless.evaluate({'Service': 'AmazonEC2'}) == 'amazonec2'
 
 
-# The four tests below mirror dimensions published to a CloudZero test org, whose
+# The tests below mirror dimensions published to a CloudZero test org, whose
 # production results are noted per test. A level's Transforms apply only to that
-# level's own Source; Transforms on a level without a Source are ignored.
+# level's source. A level without a Source inherits its parent's; its own
+# Transforms then replace the parent's rather than stacking on them (CP-53674).
 
 
 @pytest.mark.unit
@@ -359,17 +360,20 @@ def test_group_dimension_evaluate_should_not_apply_rule_transforms_to_explicitly
 
 
 @pytest.mark.unit
-def test_group_dimension_evaluate_should_ignore_rule_transforms_when_rule_has_no_source():
-    # Production: read-raw.
+def test_group_dimension_evaluate_should_replace_dimension_transforms_with_sourceless_rule_transforms():
+    # Production (with CP-53674): replaced. The rule inherits Service and reads it
+    # through its own Lower only; the dimension's Split is neither kept nor stacked.
     class RuleTransformsNoSource(dimensions.GroupDimension):
         source = Service()
+        transforms = [Split('-', 0)]
         rules = [
-            GroupRule('read-raw', conditions.Equals('AmazonEC2'), transforms=[Lower()]),
-            GroupRule('read-lowered', conditions.Equals('amazonec2'), transforms=[Lower()]),
+            GroupRule('dimension-transforms', conditions.Equals('Amazon'), transforms=[Lower()]),
+            GroupRule('stacked', conditions.Equals('amazon'), transforms=[Lower()]),
+            GroupRule('replaced', conditions.Equals('amazon-ec2'), transforms=[Lower()]),
         ]
         default_value = 'other'
 
-    assert RuleTransformsNoSource.evaluate({'Service': 'AmazonEC2'}) == 'read-raw'
+    assert RuleTransformsNoSource.evaluate({'Service': 'Amazon-EC2'}) == 'replaced'
 
 
 @pytest.mark.unit
@@ -385,18 +389,224 @@ def test_group_dimension_evaluate_should_apply_group_by_transforms_to_sourceless
     assert GroupBySourcelessGate.evaluate({'Service': 'AmazonEC2'}) == 'amazonec2'
 
 
+class _ConditionTransformsUnderDimension(dimensions.GroupDimension):
+    source = Service()
+    transforms = [Split('-', 0)]
+    rules = [
+        GroupRule('parent-transforms', conditions.Equals('Amazon', transforms=[Lower()])),
+        GroupRule('stacked', conditions.Equals('amazon', transforms=[Lower()])),
+        GroupRule('replaced', conditions.Equals('amazon-ec2', transforms=[Lower()])),
+    ]
+    default_value = 'other'
+
+
+class _ConditionTransformsUnderRule(dimensions.GroupDimension):
+    rules = [
+        GroupRule(
+            'parent-transforms', conditions.Equals('Amazon', transforms=[Lower()]), source=Service(), transforms=[Split('-', 0)]
+        ),
+        GroupRule('stacked', conditions.Equals('amazon', transforms=[Lower()]), source=Service(), transforms=[Split('-', 0)]),
+        GroupRule(
+            'replaced', conditions.Equals('amazon-ec2', transforms=[Lower()]), source=Service(), transforms=[Split('-', 0)]
+        ),
+    ]
+    default_value = 'other'
+
+
 @pytest.mark.unit
-def test_group_dimension_evaluate_should_ignore_condition_transforms_when_condition_has_no_source():
-    # Production: read-raw.
-    class ConditionTransformsNoSource(dimensions.GroupDimension):
+@pytest.mark.parametrize(
+    'dimension',
+    [
+        pytest.param(_ConditionTransformsUnderDimension, id='parent-is-dimension'),
+        pytest.param(_ConditionTransformsUnderRule, id='parent-is-rule'),
+    ],
+)
+def test_group_dimension_evaluate_should_replace_parent_transforms_with_sourceless_condition_transforms(dimension):
+    # Production (with CP-53674): replaced. The condition inherits Service and reads it
+    # through its own Lower only; the parent's Split is neither kept nor stacked.
+    assert dimension.evaluate({'Service': 'Amazon-EC2'}) == 'replaced'
+
+
+@pytest.mark.unit
+def test_group_dimension_evaluate_should_clear_dimension_transforms_with_sourceless_rule_empty_transforms():
+    # An explicit empty Transforms list replaces the dimension's Split with nothing: the rule reads raw Service.
+    class RuleEmptyTransforms(dimensions.GroupDimension):
         source = Service()
+        transforms = [Split('-', 0)]
         rules = [
-            GroupRule('read-raw', conditions.Equals('AmazonEC2', transforms=[Lower()])),
-            GroupRule('read-lowered', conditions.Equals('amazonec2', transforms=[Lower()])),
+            GroupRule('dimension-transforms', conditions.Equals('Amazon'), transforms=[]),
+            GroupRule('cleared', conditions.Equals('Amazon-EC2'), transforms=[]),
         ]
         default_value = 'other'
 
-    assert ConditionTransformsNoSource.evaluate({'Service': 'AmazonEC2'}) == 'read-raw'
+    assert RuleEmptyTransforms.evaluate({'Service': 'Amazon-EC2'}) == 'cleared'
+
+
+def _set_transforms(rule):
+    rule.transforms = [Lower()]
+
+
+def _append_transforms(rule):
+    rule.transforms.append(Lower())
+
+
+_MUTATE_TRANSFORMS = [
+    pytest.param(_set_transforms, id='set-after-construction'),
+    pytest.param(_append_transforms, id='appended-after-construction'),
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('mutate', _MUTATE_TRANSFORMS)
+def test_group_dimension_evaluate_should_apply_sourceless_rule_transforms_added_after_construction(mutate):
+    rule = GroupRule('replaced', conditions.Equals('amazon-ec2'))
+    mutate(rule)
+
+    class RuleTransformsAddedLater(dimensions.GroupDimension):
+        source = Service()
+        transforms = [Split('-', 0)]
+        rules = [rule]
+        default_value = 'other'
+
+    assert rule.to_dict()['Transforms'] == [Lower().to_dict()]
+    assert RuleTransformsAddedLater.evaluate({'Service': 'Amazon-EC2'}) == 'replaced'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('mutate', _MUTATE_TRANSFORMS)
+def test_group_dimension_evaluate_should_apply_sourced_rule_transforms_added_after_construction(mutate):
+    rule = GroupRule('ec2', conditions.Equals('amazonec2'), source=Service())
+    mutate(rule)
+
+    class SourcedRuleTransformsAddedLater(dimensions.GroupDimension):
+        rules = [rule]
+        default_value = 'other'
+
+    assert rule.to_dict()['Transforms'] == [Lower().to_dict()]
+    assert SourcedRuleTransformsAddedLater.evaluate({'Service': 'AmazonEC2'}) == 'ec2'
+
+
+class _ConditionEmptyTransformsUnderDimension(dimensions.GroupDimension):
+    source = Service()
+    transforms = [Split('-', 0)]
+    rules = [
+        GroupRule('parent-transforms', conditions.Equals('Amazon', transforms=[])),
+        GroupRule('cleared', conditions.Equals('Amazon-EC2', transforms=[])),
+    ]
+    default_value = 'other'
+
+
+class _ConditionEmptyTransformsUnderRule(dimensions.GroupDimension):
+    rules = [
+        GroupRule(
+            'parent-transforms', conditions.Equals('Amazon', transforms=[]), source=Service(), transforms=[Split('-', 0)]
+        ),
+        GroupRule('cleared', conditions.Equals('Amazon-EC2', transforms=[]), source=Service(), transforms=[Split('-', 0)]),
+    ]
+    default_value = 'other'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    'dimension',
+    [
+        pytest.param(_ConditionEmptyTransformsUnderDimension, id='parent-is-dimension'),
+        pytest.param(_ConditionEmptyTransformsUnderRule, id='parent-is-rule'),
+    ],
+)
+def test_group_dimension_evaluate_should_clear_parent_transforms_with_sourceless_condition_empty_transforms(dimension):
+    # An explicit empty Transforms list replaces the parent's Split with nothing: the condition reads raw Service.
+    assert dimension.evaluate({'Service': 'Amazon-EC2'}) == 'cleared'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    'rule, expected',
+    [
+        pytest.param(
+            GroupRule('r', conditions.Equals('x'), transforms=[]),
+            {'Type': 'Group', 'Name': 'r', 'Transforms': [], 'Conditions': [{'Equals': 'x'}]},
+            id='rule-empty-transforms',
+        ),
+        pytest.param(
+            GroupRule('r', conditions.Equals('x')),
+            {'Type': 'Group', 'Name': 'r', 'Conditions': [{'Equals': 'x'}]},
+            id='rule-omitted-transforms',
+        ),
+        pytest.param(
+            GroupRule('r', conditions.Equals('x', transforms=[])),
+            {'Type': 'Group', 'Name': 'r', 'Conditions': [{'Equals': 'x', 'Transforms': []}]},
+            id='condition-empty-transforms',
+        ),
+    ],
+)
+def test_group_rule_to_dict_should_emit_explicit_empty_transforms(rule, expected):
+    assert rule.to_dict() == expected
+
+
+@pytest.mark.unit
+def test_group_dimension_evaluate_should_override_dimension_source_and_transforms_with_rule_source():
+    # A rule's own Source overrides every inherited source property, Transforms
+    # included: it reads Account through its own Lower only, never Service or Split.
+    class RuleOwnSource(dimensions.GroupDimension):
+        source = Service()
+        transforms = [Split('-', 0)]
+        rules = [
+            GroupRule('dimension-source', conditions.Equals('amazon-ec2'), source=Account(), transforms=[Lower()]),
+            GroupRule('stacked', conditions.Equals('prod'), source=Account(), transforms=[Lower()]),
+            GroupRule('overridden', conditions.Equals('prod-account'), source=Account(), transforms=[Lower()]),
+        ]
+        default_value = 'other'
+
+    assert RuleOwnSource.evaluate({'Service': 'Amazon-EC2', 'Account': 'Prod-Account'}) == 'overridden'
+
+
+def _has_value_under_dimension(condition):
+    class HasValueUnderDimension(dimensions.GroupDimension):
+        source = Service()
+        transforms = [Clean()]
+        rules = [GroupRule('matched', condition)]
+        default_value = 'other'
+
+    return HasValueUnderDimension
+
+
+def _has_value_under_rule(condition):
+    class HasValueUnderRule(dimensions.GroupDimension):
+        rules = [GroupRule('matched', condition, source=Service(), transforms=[Clean()])]
+        default_value = 'other'
+
+    return HasValueUnderRule
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    'build_dimension',
+    [
+        pytest.param(_has_value_under_dimension, id='parent-is-dimension'),
+        pytest.param(_has_value_under_rule, id='parent-is-rule'),
+    ],
+)
+@pytest.mark.parametrize(
+    'has_value, data, expected',
+    [
+        # Own Split reads the raw 'Amazon EC2' (no '-') out of range, so no value. The parent's
+        # Clean ('Amazon-EC2') or Clean then Split ('EC2') would both have a value.
+        pytest.param(True, {'Service': 'Amazon EC2'}, 'other', id='true-split-out-of-range'),
+        pytest.param(False, {'Service': 'Amazon EC2'}, 'matched', id='false-split-out-of-range'),
+        pytest.param(True, {'Service': 'Amazon-EC2'}, 'matched', id='true-split-in-range'),
+        pytest.param(False, {'Service': 'Amazon-EC2'}, 'other', id='false-split-in-range'),
+        pytest.param(True, {}, 'other', id='true-missing-input'),
+        pytest.param(False, {}, 'matched', id='false-missing-input'),
+    ],
+)
+def test_group_dimension_evaluate_should_replace_parent_transforms_with_sourceless_has_value_transforms(
+    build_dimension, has_value, data, expected
+):
+    # HasValue overrides evaluate, so it resolves the inherited source separately from Equals.
+    # Its own Split replaces the parent's Clean and applies to the raw inherited Service.
+    dimension = build_dimension(conditions.HasValue(has_value, transforms=[Split('-', 2)]))
+    assert dimension.evaluate(data) == expected
 
 
 @pytest.mark.unit
