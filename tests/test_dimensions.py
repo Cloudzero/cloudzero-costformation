@@ -9,7 +9,7 @@ from costformation.allocations import AllocationMethod, BilledRate, CostType, El
 from costformation.core_dimensions import Account, ProductFamily, Service, UsageFamily
 from costformation.global_dimensions import ServiceDisplay
 from costformation.rules import GroupByRule, GroupRule, MetadataRule
-from costformation.transforms import Lower, Split
+from costformation.transforms import Clean, Lower, Split
 
 
 class _TestGroup(dimensions.GroupDimension):
@@ -442,6 +442,54 @@ def test_group_dimension_evaluate_should_override_dimension_source_and_transform
         default_value = 'other'
 
     assert RuleOwnSource.evaluate({'Service': 'Amazon-EC2', 'Account': 'Prod-Account'}) == 'overridden'
+
+
+def _has_value_under_dimension(condition):
+    class HasValueUnderDimension(dimensions.GroupDimension):
+        source = Service()
+        transforms = [Clean()]
+        rules = [GroupRule('matched', condition)]
+        default_value = 'other'
+
+    return HasValueUnderDimension
+
+
+def _has_value_under_rule(condition):
+    class HasValueUnderRule(dimensions.GroupDimension):
+        rules = [GroupRule('matched', condition, source=Service(), transforms=[Clean()])]
+        default_value = 'other'
+
+    return HasValueUnderRule
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    'build_dimension',
+    [
+        pytest.param(_has_value_under_dimension, id='parent-is-dimension'),
+        pytest.param(_has_value_under_rule, id='parent-is-rule'),
+    ],
+)
+@pytest.mark.parametrize(
+    'has_value, data, expected',
+    [
+        # Own Split reads the raw 'Amazon EC2' (no '-') out of range, so no value. The parent's
+        # Clean ('Amazon-EC2') or Clean then Split ('EC2') would both have a value.
+        pytest.param(True, {'Service': 'Amazon EC2'}, 'other', id='true-split-out-of-range'),
+        pytest.param(False, {'Service': 'Amazon EC2'}, 'matched', id='false-split-out-of-range'),
+        pytest.param(True, {'Service': 'Amazon-EC2'}, 'matched', id='true-split-in-range'),
+        pytest.param(False, {'Service': 'Amazon-EC2'}, 'other', id='false-split-in-range'),
+        pytest.param(True, {}, 'other', id='true-missing-input'),
+        pytest.param(False, {}, 'matched', id='false-missing-input'),
+    ],
+)
+def test_group_dimension_evaluate_should_replace_parent_transforms_with_sourceless_has_value_transforms(
+    build_dimension, has_value, data, expected
+):
+    # HasValue overrides evaluate, so it resolves the inherited source separately from Equals.
+    # Its own Split replaces the parent's Clean and applies to the raw inherited Service.
+    dimension = build_dimension(conditions.HasValue(has_value, transforms=[Split('-', 2)]))
+    assert dimension.evaluate(data) == expected
 
 
 @pytest.mark.unit
