@@ -138,6 +138,8 @@ class GroupRule(_SourceInfoBlock, Rule):
             coalesce_sources=coalesce_sources,
             transforms=transforms,
         )
+        # Presence, not truthiness: an explicit ``transforms=[]`` clears the inherited transforms (CP-53674).
+        self._has_own_transforms = transforms is not None
         self.name = name
         self.condition = condition
 
@@ -146,6 +148,8 @@ class GroupRule(_SourceInfoBlock, Rule):
         if self.name:
             result['Name'] = self.name
         result.update(self._source_info_dict())
+        if self._has_own_transforms and not self.transforms:
+            result['Transforms'] = []
         result['Conditions'] = self.condition.to_conditions_list()
         return result
 
@@ -169,9 +173,10 @@ class GroupRule(_SourceInfoBlock, Rule):
         # A sourceless rule with its own transforms inherits the dimension's source, but its
         # transforms *replace* the dimension's rather than stacking on them, so they apply to
         # the raw value. Same as an explicit Source overriding all source properties (CP-53674).
+        # An explicit empty ``transforms`` list clears the dimension's; an omitted one inherits them.
         transformed_source = own_source or _raw_source(dim_source)
         evaluation_data = data
-        if transformed_source is not None and self.transforms:
+        if transformed_source is not None and self._has_own_transforms:
             evaluation_data, effective_source = _apply_rule_transforms(data, transformed_source, self.transforms)
         if not self.condition.evaluate(evaluation_data, effective_source):
             return None

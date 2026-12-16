@@ -81,7 +81,7 @@ class _ValueCondition(Condition, Generic[T]):
                 result['Sources'] = [s.get_reference() for s in self.sources]
         elif self.source:
             result['Source'] = self.source.get_reference()
-        if self.transforms:
+        if self.transforms is not None:
             result['Transforms'] = [t.to_dict() for t in self.transforms]
         return result
 
@@ -118,9 +118,10 @@ class _ValueCondition(Condition, Generic[T]):
         parent transforms included. With its own ``transforms``, it still inherits the
         parent's source, but its transforms *replace* the parent's rather than stacking
         on them, so they apply to the raw value. This mirrors production CFDL, where an
-        explicit ``Source`` likewise overrides all source properties (CP-53674).
+        explicit ``Source`` likewise overrides all source properties (CP-53674). Presence
+        decides, not truthiness: an explicit ``transforms=[]`` clears the parent's transforms.
         """
-        if not self.transforms:
+        if self.transforms is None:
             return source
         from costformation.dimensions import _raw_source
 
