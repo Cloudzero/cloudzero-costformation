@@ -79,6 +79,8 @@ As in production CFDL, each level's `transforms` apply only to that level's sour
 - **Condition** `transforms` apply to the condition's own `source` / `sources`. A sourceless condition applies them to the inherited source in place of the parent's transforms.
 - A rule or condition that names a source reads its raw value plus only its own transforms, even when it names the same dimension as the level above.
 
+On a sourceless rule or condition, an explicit empty list (`transforms=[]`) clears the parent's transforms, while omitting `transforms` inherits them.
+
 ```python
 class Provider(GroupDimension):
     source = CloudProvider()
