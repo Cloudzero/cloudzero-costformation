@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0]
+
 Fixes that make local evaluation return what CloudZero returns for the same definition.
 
 ### Added
@@ -14,6 +16,12 @@ Fixes that make local evaluation return what CloudZero returns for the same defi
 - `Matches` and `.matches()` accept a list of patterns and match if any pattern does.
 
 ### Changed
+- Definitions that CloudZero rejects now raise `ValueError` in the library:
+  - `CostFormation` with more than one dimension with the same ID. Previously the last one silently replaced the others.
+  - `Matches` patterns with a non-capturing group, `(?:...)`.
+  - `MetadataRule` values with characters other than letters, numbers, spaces and dashes.
+  - A `description` over 500 characters.
+  - A `GroupRule` without a name that reads several sources without `coalesce_sources`.
 - `Lookup.apply` returns `None` instead of `''` when there is no result, and returns numbers, booleans, objects and arrays as text instead of discarding them.
 - `CostFormation.evaluate` resolves `Ref('User:Defined:<ID>')` to the dimension with that ID in the same `CostFormation`, and references to an overridden dimension to the dimension that overrides it. Inputs and the output dimension can also be given by reference.
 

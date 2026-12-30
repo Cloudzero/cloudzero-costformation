@@ -75,6 +75,10 @@ class _SourceInfoBase:
                 refs.append(self.source)
         return refs
 
+    def _reads_several_sources(self) -> bool:
+        """Whether this level has more than one source and doesn't coalesce them into one."""
+        return len(self._source_dependencies()) > 1 and not self.coalesce_sources
+
     def _read_sources(
         self, data: dict[str, Any], scope: str, transforms: list[Transform]
     ) -> tuple[dict[str, Any], list['Dimension']]:

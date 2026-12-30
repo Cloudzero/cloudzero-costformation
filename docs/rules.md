@@ -63,7 +63,7 @@ GroupRule(
 
 | Argument | Purpose |
 |----------|---------|
-| `name` | The output group name — returned by `evaluate` when the condition matches. If empty, no `Name:` is emitted and the group is named after the source value. |
+| `name` | The output group name — returned by `evaluate` when the condition matches. If empty, no `Name:` is emitted and the group is named after the source value. Such a rule can't read several sources unless they are coalesced. |
 | `condition` | The condition that triggers this rule. Compose with `&` / `\|` / `~`. |
 | `source` | Optional single-source override. When set, sourceless conditions in this rule resolve against it instead of the dimension's source. |
 | `sources` | Optional multi-source override (emitted as YAML `Sources:`). The rule matches if any of the sources satisfies its condition. |
@@ -185,7 +185,7 @@ Exactly one of `source` or `sources` must be specified; `values` is required.
 | `source` | One dimension or a list of dimensions to search (emitted as YAML `Source: ...`). |
 | `sources` | Alternative to `source` (emitted as YAML `Sources:`); pair with `coalesce_sources` for first-non-null semantics. |
 | `coalesce_sources` | Emits `CoalesceSources: true`: only the first source that has a value is searched. |
-| `values` | Ordered list of patterns. Plain strings match as substrings; dicts are `{output_name: [substring, ...]}` — any substring match yields `output_name`. Use one name per dict; only the first is used. |
+| `values` | Ordered list of patterns. Plain strings match as substrings; dicts are `{output_name: [substring, ...]}` — any substring match yields `output_name`. Use one name per dict; only the first is used. Names and patterns can contain only letters, numbers, spaces and dashes. |
 | `format` | Optional format string applied to the returned name. |
 | `conditions` | Gating conditions — the rule applies only if at least one is true. Use `&` to require several. Sourceless conditions read the source value as `Normalize` would write it (`Amazon EC2` is read as `amazon-ec2`). |
 

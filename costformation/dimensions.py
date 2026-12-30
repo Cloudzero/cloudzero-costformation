@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from abc import ABC, abstractmethod
+from collections import Counter
 from typing import Any, Union, cast
 
 import yaml
@@ -27,7 +28,7 @@ from costformation.conditions import (
     HasValue,
     Matches,
 )
-from costformation.rules import GroupByRule, Rule
+from costformation.rules import GroupByRule, GroupRule, Rule
 from costformation.transforms import Transform
 
 # Production CFDL maps these dimension IDs to the same underlying partition column
@@ -202,6 +203,24 @@ class GlobalDimension(ReferenceOnlyDimension):
         return f'CZ:Defined:{self.get_id()}'
 
 
+_MAX_DESCRIPTION_LENGTH = 500
+
+
+def _check_description(dimension: Dimension) -> None:
+    length = len(dimension.description or '')
+    if length > _MAX_DESCRIPTION_LENGTH:
+        raise ValueError(
+            f'{type(dimension).__name__}: description is {length} characters; the limit is {_MAX_DESCRIPTION_LENGTH}'
+        )
+
+
+def _check_inherited_sources(level: _SourceInfoBlock, rules: list[Rule]) -> None:
+    """Raise if a rule can't use the sources it inherits from ``level``."""
+    for rule in rules:
+        if isinstance(rule, GroupRule) and not rule._source_dependencies():
+            rule._check_group_name_source(level)
+
+
 class GroupDimension(Dimension, _SourceInfoBlock):
     """User-defined group dimension with source(s) and rules.
 
@@ -229,7 +248,12 @@ class GroupDimension(Dimension, _SourceInfoBlock):
     def get_reference(self) -> str:
         return f'User:Defined:{self.get_id()}'
 
+    def _validate(self) -> None:
+        _check_description(self)
+        _check_inherited_sources(self, self.rules)
+
     def to_dict(self) -> dict[str, Any]:
+        self._validate()
         result: dict[str, Any] = {}
 
         # Add Name only if explicitly set (not default to class name)
@@ -278,6 +302,7 @@ class GroupDimension(Dimension, _SourceInfoBlock):
         each source reference by (source, transforms).
         """
         instance = cls()
+        instance._validate()
         evaluation_data, sources = instance._read_sources(_expand_alias_keys(data), 'dim', instance.transforms)
         for rule in instance.rules:
             match = rule._match(evaluation_data, sources)
@@ -357,6 +382,7 @@ class AcrossElements(_SourceInfoBlock):
             coalesce_sources=coalesce_sources,
             transforms=transforms,
         )
+        _check_inherited_sources(self, rules or [])
         self.rules = rules
         self.groups = groups
         self.group_by = group_by
@@ -478,6 +504,7 @@ class AllocationDimension(Dimension):
 
     def _validate(self) -> None:
         """Cross-field validation that can't be enforced by types alone."""
+        _check_description(self)
         has_streams = bool(self.streams)
         has_rules = self.allocation_method is not None
 
@@ -620,6 +647,10 @@ class CostFormation:
     """Top-level CostFormation object that holds a collection of dimensions"""
 
     def __init__(self, dimensions: list[Dimension]):
+        counts = Counter(dim.get_id() for dim in dimensions)
+        duplicates = [dim_id for dim_id, count in counts.items() if count > 1]
+        if duplicates:
+            raise ValueError(f'CostFormation has more than one dimension with ID: {", ".join(map(repr, duplicates))}')
         self.dimensions = dimensions
 
     def to_dict(self) -> dict[str, Any]:

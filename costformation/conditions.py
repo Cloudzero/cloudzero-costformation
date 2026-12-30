@@ -340,6 +340,7 @@ _UNSUPPORTED_CONSTRUCTS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r'\(\?<!'), 'negative lookbehind (?<!...)'),
     (re.compile(r'\(\?P<'), 'named group (?P<name>...)'),
     (re.compile(r'\(\?P='), 'named backreference (?P=name)'),
+    (re.compile(r'(?<!\\)\(\?:'), 'non-capturing group (?:...)'),
     (re.compile(r'\(\?#'), 'inline comment (?#...)'),
     (re.compile(r'\(\?[aiLmsux]+[-:)]'), 'inline flags (?i), (?s), etc.'),
     (re.compile(r'(?<!\\)\\[1-9]'), 'backreference \\1 - \\9'),

@@ -30,7 +30,7 @@ class Environment(GroupDimension):
 |-----------|------|---------|
 | `id` | `str \| None` | Optional explicit dimension ID. Defaults to the class name. Use this when the desired ID isn't a valid Python identifier (e.g. hyphenated like `cost-center`). |
 | `name` | `str \| None` | Optional display name emitted as YAML `Name:`. Defaults to the class name. |
-| `description` | `str \| None` | Optional text emitted as YAML `Description:`, shown when users hover over the dimension in CloudZero. |
+| `description` | `str \| None` | Optional text emitted as YAML `Description:`, shown when users hover over the dimension in CloudZero. At most 500 characters. |
 | `source` | `Dimension \| list[Dimension] \| None` | Upstream source(s). With a list, sourceless rules and conditions are tried against each source in turn, or against only the first source that has a value when `coalesce_sources` is set. |
 | `transforms` | `list[Transform]` | Applied only to the dimension's own source reference, which sourceless conditions and rules without a source of their own read. A rule or condition that names a source reads it raw, even when it is the dimension's source. |
 | `rules` | `list[Rule]` | Any concrete `Rule` subclass (`GroupRule`, `GroupByRule`, `MetadataRule`); evaluated in order, first match wins. |

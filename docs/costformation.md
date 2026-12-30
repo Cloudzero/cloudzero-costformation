@@ -10,7 +10,7 @@ CloudZero docs: [CFDL Guide → CostFormation Definition File](https://docs.clou
 CostFormation(dimensions: list[Dimension])
 ```
 
-`dimensions` is the ordered list of user-defined dimensions. Order is preserved in the emitted YAML.
+`dimensions` is the ordered list of user-defined dimensions. Order is preserved in the emitted YAML. IDs must be unique; a duplicate raises `ValueError`.
 
 ## `to_yaml() -> str`
 

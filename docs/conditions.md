@@ -191,6 +191,7 @@ Resource().matches(r'i-[[:xdigit:]]{8,17}')                      # EC2 instance 
 The following Python-regex features are rejected with `ValueError` because Snowflake either errors on them or accepts-but-ignores them, leading to silent divergence between local evaluation and production:
 
 - Lookarounds: `(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`
+- Non-capturing groups: `(?:...)` — use plain parentheses
 - Named groups / backrefs: `(?P<name>...)`, `(?P=name)`
 - Inline flags / modifiers: `(?i)`, `(?s)`, `(?m)`, `(?x)`, `(?a)`, scoped `(?i:...)`
 - Inline comments: `(?#...)`

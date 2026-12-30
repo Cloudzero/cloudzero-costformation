@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) CloudZero, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import re
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional, Union
 
@@ -10,6 +11,18 @@ from costformation.transforms import _NORMALIZATION_TRANSLATE, Normalize, Transf
 
 if TYPE_CHECKING:
     from costformation.dimensions import Dimension
+
+
+_METADATA_VALUE = re.compile(r'[A-Za-z0-9 -]+')
+
+
+def _check_metadata_values(values: list[str | dict[str, list[str]]]) -> None:
+    """Raise if any name or search term has characters CloudZero does not accept."""
+    for value in values:
+        terms = [value] if isinstance(value, str) else [term for name in value for term in (name, *value[name])]
+        for term in terms:
+            if not _METADATA_VALUE.fullmatch(term):
+                raise ValueError(f'MetadataRule value {term!r} is not valid; use only letters, numbers, spaces and dashes')
 
 
 def _normalize_metadata_search_value(value: str) -> str:
@@ -132,6 +145,7 @@ class GroupRule(_SourceInfoBlock, Rule):
         )
         self.name = name
         self.condition = condition
+        self._check_group_name_source(self)
 
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {'Type': self._TYPE}
@@ -140,6 +154,14 @@ class GroupRule(_SourceInfoBlock, Rule):
         result.update(self._source_info_dict())
         result['Conditions'] = self.condition.to_conditions_list()
         return result
+
+    def _check_group_name_source(self, level: _SourceInfoBase) -> None:
+        """Raise if this rule has no name and ``level``, whose sources it reads, has several."""
+        if not self.name and level._reads_several_sources():
+            raise ValueError(
+                'A GroupRule without a name takes its name from its source, so it cannot read several sources. '
+                'Set coalesce_sources=True, give the rule a name, or use one source.'
+            )
 
     def _match(self, data: dict[str, Any], dim_sources: list['Dimension']) -> _RuleMatch | None:
         """Match when the condition holds.
@@ -281,6 +303,7 @@ class MetadataRule(Rule):
             sources=sources,
             coalesce_sources=coalesce_sources,
         )
+        _check_metadata_values(values)
         self.values = values
         self.format = format
         self.conditions = conditions or []
