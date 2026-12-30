@@ -9,7 +9,7 @@ CloudZero docs: [CFDL Reference → Conditions](https://docs.cloudzero.com/docs/
 Most conditions accept a `source=` or `sources=` argument:
 
 - `source=SomeDimension()` — read the value from `data[SomeDimension().get_id()]`.
-- `sources=[A(), B()]` — evaluate against each source in turn; the condition is satisfied if ANY source's value matches (OR semantics). Supported by every value condition (`Equals`, `Contains`, `BeginsWith`, `EndsWith`, `Matches`, `Before`/`After` variants, `HasValue`).
+- `sources=[A(), B()]` — evaluate against each source in turn; the condition is satisfied if ANY source's value matches (OR semantics, including `HasValue(False)`: it is satisfied if any source has no value). Supported by every value condition (`Equals`, `Contains`, `BeginsWith`, `EndsWith`, `Matches`, `Before`/`After` variants, `HasValue`).
 - No source — the condition inherits the source of the rule / dimension it lives inside.
 
 `source` and `sources` are mutually exclusive.
@@ -136,7 +136,7 @@ Service().ends_with('EC2')
 
 ## `Matches`
 
-Regular-expression match. Evaluation mirrors Snowflake's default `RLIKE`, which the condition compiles to in production.
+Regular-expression match (scalar or any-of-list). Evaluation mirrors Snowflake's default `RLIKE`, which the condition compiles to in production.
 
 - CloudZero docs: [cfdl-reference#matches](https://docs.cloudzero.com/docs/cfdl-reference#matches)
 - Snowflake regex reference: [Regular expression functions](https://docs.snowflake.com/en/sql-reference/functions-regexp)
@@ -151,6 +151,9 @@ Matches(r'AmazonEC2', source=Service())
 Service().matches(r'Amazon.*')
 Service().matches(r'.*EC2')
 Service().matches(r'.*EC2.*')
+
+# Any-of list
+Service().matches([r'Amazon.*', r'AWS.*'])
 
 # Alternation — each branch is full-matched
 Service().matches(r'AmazonEC2|AmazonS3|AmazonRDS')
@@ -256,20 +259,21 @@ Lexicographic comparisons are useful for date-string windows (`UsageDay`), alpha
 
 ## `HasValue`
 
-Tests whether a dimension's value is non-null and non-empty.
+Tests whether a dimension's value is non-null.
 
 CloudZero docs: [cfdl-reference#hasvalue](https://docs.cloudzero.com/docs/cfdl-reference#hasvalue).
 
 ```python
 HasValue(source=Tag('Environment'))              # True if tag has a value
 HasValue(True, source=Tag('Environment'))        # same
-HasValue(False, source=Tag('Environment'))       # True if tag is null/empty
+HasValue(False, source=Tag('Environment'))       # True if tag is null
 HasValue(sources=[Tag('Environment'), Tag('env')])   # True if ANY has a value
+HasValue(False, sources=[Tag('Environment'), Tag('env')])   # True if ANY has no value
 Tag('Environment').has_value()                   # helper form
 Tag('Environment').has_value(False)
 ```
 
-A value of `''` (empty string) is treated as "no value."
+An empty string (`''`) in the test data counts as a value; use `None` for no value. To test that none of several sources has a value, use `~HasValue(sources=[...])`.
 
 ---
 
@@ -284,6 +288,6 @@ ForDateRange('2025-01-01', '2025-12-31')
 ForDateRange(from_date='2025-01-01', until_date='2025-12-31')
 ```
 
-Emits `{'ForDateRange': {'From': '...', 'Until': '...'}}`. For local testing, this condition returns `True` if both dates are non-empty; in production CloudZero checks against the actual billing-row date.
+Emits `{'ForDateRange': {'From': '...', 'Until': '...'}}`. Both dates are included. For local testing, supply the row's date as `UsageDay`; the condition is `False` when it is missing. Dates are compared as text, so write them all as `YYYY-MM-DD`.
 
 `ForDateRange` has no source dimension — it's not composable with `HasValue`-style source helpers.

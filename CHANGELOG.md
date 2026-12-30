@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Fixes that make local evaluation return what CloudZero returns for the same definition.
+
+### Added
+- `Lookup(path=...)` extracts a nested field, such as `metadata.team` or `items[0].name`. Emits `Path:`.
+- `Matches` and `.matches()` accept a list of patterns and match if any pattern does.
+
+### Changed
+- `Lookup.apply` returns `None` instead of `''` when there is no result, and returns numbers, booleans, objects and arrays as text instead of discarding them.
+- `CostFormation.evaluate` resolves `Ref('User:Defined:<ID>')` to the dimension with that ID in the same `CostFormation`, and references to an overridden dimension to the dimension that overrides it. Inputs and the output dimension can also be given by reference.
+
+### Fixed
+- `GroupByRule` and `MetadataRule` apply when any of their `conditions` is true. Previously all had to be true.
+- `coalesce_sources` on a `GroupDimension` is now honored during evaluation, and is emitted when `source` is a list. The source is chosen before transforms are applied.
+- Rules and dimensions with several sources try each source. Previously sourceless conditions read only the first one.
+- `MetadataRule` with `coalesce_sources` checks only the first source that has a value, its sourceless conditions read the normalized source value, and only the first name in a `values` mapping is used.
+- A `Split` or `Lookup` that finds nothing produces no value, so `HasValue(False)` matches it and `GroupByRule` skips it.
+- `Split` with a negative `index` and a `maxsplit` finds nothing.
+- `Title` no longer starts a new word after a digit or an apostrophe.
+- `HasValue(False, sources=[...])` is true when any source has no value. Previously all had to be missing.
+- A `GroupRule` without a name ends evaluation when its condition matches, even if its source has no value. Previously later rules and `default_value` were still tried.
+- An empty `default_value` evaluates to `None`.
+- A dimension that shares its ID with a core dimension it reads is evaluated instead of returning the input unchanged.
+- Documentation for `Clean`, `Normalize`, `Trim`, `Split` and `HasValue` now describes what they do.
+
 ## [0.4.1]
 
 ### Fixed

@@ -51,8 +51,8 @@ Evaluates `output_dimension_id` against `inputs` locally, transitively resolving
 
 | Name | Type | Purpose |
 |------|------|---------|
-| `inputs` | `dict` | Dimension-ID to value mapping. Values are used as-is and short-circuit evaluation — both for core dimensions (Tag, Service, ...) and for user-defined dimensions defined in this formation. |
-| `output_dimension_id` | `str` | The ID of the dimension to evaluate. Must exist in the formation or `ValueError` is raised. |
+| `inputs` | `dict` | Mapping of dimension ID to value. A dimension in this formation can also be given by reference (`User:Defined:Team`). Values are used as-is and short-circuit evaluation — both for core dimensions (Tag, Service, ...) and for user-defined dimensions defined in this formation. |
+| `output_dimension_id` | `str` | The ID (`Team`) or reference (`User:Defined:Team`) of the dimension to evaluate. Must exist in the formation or `ValueError` is raised. |
 | `allow_missing_inputs` | `bool` | Default `False`: raise `ValueError` if a referenced dimension is neither in `inputs` nor in the formation. `True`: treat missing inputs as `None` and let rules fall through to defaults. |
 
 ### Resolution algorithm
@@ -64,6 +64,12 @@ For each dependency of the target dimension, `evaluate` recursively:
 3. Otherwise recursively resolves the dimension's own dependencies, then calls the dimension's `evaluate` method.
 
 Results for a single `evaluate` call are memoized, so a dimension that appears in multiple dependency chains is only resolved once per call.
+
+References resolve the way CloudZero resolves them:
+
+- `Ref('User:Defined:Team')` finds the dimension with ID `Team` in this formation.
+- If a dimension in this formation has `override` set, references to the overridden dimension resolve to the overriding one. An input supplied under the overridden dimension's own ID still takes priority.
+- If a dimension shares its ID with a core dimension that the formation reads (for example, a `Region` dimension with `source = Region()`), an input under that ID is the core dimension's value. To supply the custom dimension's value, use its reference, `User:Defined:Region`.
 
 ### Input priority and overrides
 

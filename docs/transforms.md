@@ -4,7 +4,7 @@ Transforms normalize a source value before it's evaluated against conditions. Th
 
 CloudZero docs: [CFDL Reference → Transforms](https://docs.cloudzero.com/docs/cfdl-reference#transforms).
 
-All transforms are stateless — `apply(value) -> str`. They serialize to `{'Type': '<Name>', ...}`.
+All transforms are stateless — `apply(value) -> str | None`, where `None` means the result has no value. Once a value is `None`, later transforms are skipped and it stays `None`. When a level has several sources with `coalesce_sources`, the first source with a value is chosen before any transform runs. They serialize to `{'Type': '<Name>', ...}`.
 
 ```python
 class MyDim(GroupDimension):
@@ -49,12 +49,13 @@ Upper().apply('AmazonEC2')   # 'AMAZONEC2'
 
 ## `Title`
 
-Convert to Title Case.
+Capitalize the first character of each word and lowercase the rest. Words are separated by whitespace and punctuation, but not by digits or apostrophes.
 
 CloudZero docs: [cfdl-reference#title](https://docs.cloudzero.com/docs/cfdl-reference#title).
 
 ```python
 Title().apply('amazon ec2')   # 'Amazon Ec2'
+Title().apply("it's 3com")    # "It's 3com"
 ```
 
 ```yaml
@@ -65,7 +66,7 @@ Title().apply('amazon ec2')   # 'Amazon Ec2'
 
 ## `Trim`
 
-Strip leading and trailing whitespace.
+Strip leading and trailing spaces and tabs. Other whitespace, such as newlines, is kept.
 
 CloudZero docs: [cfdl-reference#trim](https://docs.cloudzero.com/docs/cfdl-reference#trim).
 
@@ -81,14 +82,16 @@ Trim().apply('  padded  ')   # 'padded'
 
 ## `Clean`
 
-Strip whitespace, then replace runs of non-word characters with dashes, then strip leading/trailing dashes.
+Replace each special character with a dash. The special characters are the space and ``. , / # ! $ % ^ & * ; : = _ ` ~ ( ) '``. Every other character is kept.
+
+Each character is replaced on its own, so a run of special characters becomes a run of dashes, and leading or trailing ones become leading or trailing dashes. To drop spaces at the edges, put `Trim()` before `Clean()`.
 
 CloudZero docs: [cfdl-reference#clean](https://docs.cloudzero.com/docs/cfdl-reference#clean).
 
 ```python
-Clean().apply('Hello, World!')           # 'Hello-World'
-Clean().apply('  ---wrapped---  ')       # 'wrapped'
-Clean().apply('multiple   spaces')       # 'multiple-spaces'
+Clean().apply('Data_Platform')           # 'Data-Platform'
+Clean().apply('Hello, World!')           # 'Hello--World-'
+Clean().apply(' padded ')                # '-padded-'
 ```
 
 ```yaml
@@ -99,13 +102,13 @@ Clean().apply('multiple   spaces')       # 'multiple-spaces'
 
 ## `Normalize`
 
-Trim, lowercase, then `Clean`-style dash-ification. The canonical way to turn user-supplied tag values into slugs.
+`Clean`, then lowercase. The canonical way to turn user-supplied tag values into slugs. As with `Clean`, spaces at the edges become dashes unless `Trim()` comes first.
 
 CloudZero docs: [cfdl-reference#normalize](https://docs.cloudzero.com/docs/cfdl-reference#normalize).
 
 ```python
-Normalize().apply('  Data Platform  ')   # 'data-platform'
 Normalize().apply('AI Research')         # 'ai-research'
+Normalize().apply(' AI Research ')       # '-ai-research-'
 ```
 
 ```yaml
@@ -116,7 +119,7 @@ Normalize().apply('AI Research')         # 'ai-research'
 
 ## `Split`
 
-Split the value on a delimiter and return the substring at the given index. Returns the original value if `index` is out of range.
+Split the value on a delimiter and return the part at the given index. If `index` is out of range or the part is empty, the result has no value: `Split.apply` itself returns `''`, and rules and conditions treat it as null.
 
 CloudZero docs: [cfdl-reference#split](https://docs.cloudzero.com/docs/cfdl-reference#split).
 
@@ -129,53 +132,59 @@ Split(delimiter: str, index: int, maxsplit: int | None = None)
 | Argument | Purpose |
 |----------|---------|
 | `delimiter` | Substring to split on. |
-| `index` | Zero-based index to return. |
-| `maxsplit` | Optional cap on the number of splits (mirrors Python's `str.split(..., maxsplit)`). When set, trailing parts are joined — useful for "prefix vs. rest." |
+| `index` | Part to return, starting at `1`. `0` is treated as `1`. Negative indexes count from the end, so `-1` is the last part. |
+| `maxsplit` | Optional cap on the number of splits (mirrors Python's `str.split(..., maxsplit)`). The last part holds the unsplit rest of the value — useful for "prefix vs. rest." A negative `index` never finds a part when `maxsplit` is set. |
 
 ### Example
 
 ```python
-Split('/', 0).apply('a/b/c')                 # 'a'
-Split('/', 2).apply('a/b/c')                 # 'c'
-Split('/', 5).apply('a/b/c')                 # 'a/b/c'  (out of range → original)
-Split('/', 1, maxsplit=1).apply('a/b/c/d')   # 'b/c/d'  (rest after first split)
-Split('/', 0).apply('no-delim')              # 'no-delim'
+Split('/', 1).apply('a/b/c')                 # 'a'
+Split('/', -1).apply('a/b/c')                # 'c'
+Split('/', 5).apply('a/b/c')                 # ''       (out of range → no value)
+Split('/', 2, maxsplit=1).apply('a/b/c/d')   # 'b/c/d'  (rest after first split)
+Split('/', 1).apply('no-delim')              # 'no-delim'
 ```
 
 ```yaml
 - Type: Split
   Delimiter: /
-  Index: 1
-  Maxsplit: 2     # only when set
+  Index: 2
+  Maxsplit: 1     # only when set
 ```
 
 ---
 
 ## `Lookup`
 
-Resolve a value from a named key. In production CFDL the key is resolved server-side; the library's local `apply` treats the value as a serialized JSON object and returns the string stored under `key`. When the value is not a JSON object, the key is absent, or its value is not a string, `apply` returns `''` — matching how the other transforms model no-value (production wraps it in `NULLIF`).
+Extract a field from a value that holds JSON text. The field is returned as text, so the number `123` becomes `'123'`. When the value is not valid JSON, the field does not exist, or the field is JSON `null`, `apply` returns `None`.
 
 CloudZero docs: [CFDL Reference → Transforms](https://docs.cloudzero.com/docs/cfdl-reference#transforms).
 
 ### Constructor
 
 ```python
-Lookup(key: str)
+Lookup(key: str | None = None, path: str | None = None)
 ```
 
 | Argument | Purpose |
 |----------|---------|
-| `key` | The key to resolve from the deserialized value. |
+| `key` | Literal name of a top-level field. Characters such as `.` and `[` have no special meaning. |
+| `path` | Path to a nested field: names separated by `.`, and `[n]` for array items (starting at 0). Quote names that contain special characters: `meta."a/b"`. |
+
+Exactly one of `key` or `path` must be specified.
 
 ### Example
 
 ```python
 Lookup('name').apply('{"name": "AmazonEC2", "id": "i-123"}')   # 'AmazonEC2'
-Lookup('name').apply('{"id": "i-123"}')                         # ''  (key absent)
-Lookup('name').apply('not-a-dict')                             # ''  (not a JSON object)
+Lookup('name').apply('{"id": "i-123"}')                         # None  (field absent)
+Lookup('name').apply('not-json')                               # None  (not valid JSON)
+Lookup(path='items[0].id').apply('{"items": [{"id": 7}]}')      # '7'
 ```
 
 ```yaml
 - Type: Lookup
   Key: name
+- Type: Lookup
+  Path: items[0].id
 ```

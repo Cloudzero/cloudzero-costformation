@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from abc import ABC, abstractmethod
-from functools import cache
 from typing import Any, Union, cast
 
 import yaml
@@ -76,7 +75,7 @@ class Dimension(ABC):
     def ends_with(self, value: Union[str, list[str]]) -> EndsWith:
         return EndsWith(value, source=self)
 
-    def matches(self, pattern: str) -> Matches:
+    def matches(self, pattern: Union[str, list[str]]) -> Matches:
         return Matches(pattern, source=self)
 
     def has_value(self, value: bool = True) -> HasValue:
@@ -157,6 +156,19 @@ class _TransformedSource(ReferenceOnlyDimension):
 
     def get_reference(self) -> str:
         return self.source.get_reference()
+
+
+class _CoalescedSource(ReferenceOnlyDimension):
+    """Evaluation-only stand-in for several sources read as the first one with a value."""
+
+    def __init__(self, sources: list[Dimension]):
+        self.sources = sources
+
+    def get_id(self) -> str:
+        return f'<coalesced>{"|".join(source.get_id() for source in self.sources)}'
+
+    def get_reference(self) -> str:
+        return self.sources[0].get_reference()
 
 
 class CoreDimension(ReferenceOnlyDimension):
@@ -255,7 +267,8 @@ class GroupDimension(Dimension, _SourceInfoBlock):
         """Evaluate ``data`` against this dimension's rules in order.
 
         Returns the first matching rule's group name, otherwise ``default_value``
-        (or ``None`` if unset).
+        (or ``None`` if unset or empty). The first match is final: if it takes its
+        name from a source without a value, the result is ``None``, not the default.
 
         Dimension-level transforms apply only to the dimension's own source
         reference, i.e. the fallback that sourceless conditions and rules without
@@ -265,47 +278,12 @@ class GroupDimension(Dimension, _SourceInfoBlock):
         each source reference by (source, transforms).
         """
         instance = cls()
-        evaluation_data = _expand_alias_keys(data)
-        # When the dim has a list-valued source/sources, sourceless gating conditions
-        # in rules must OR across all of them (CFDL multi-source semantics). Iterate
-        # each dim source as the fallback per rule. A dim with no source falls back
-        # to a single ``None`` so rules with sourced conditions still run.
-        dim_sources: list[Dimension | None] = list(instance._source_dependencies()) or [None]
-        if instance.transforms:
-            evaluation_data, dim_sources = instance._apply_dim_transforms(evaluation_data, dim_sources)
-        for rule in cls.rules:
-            for src in dim_sources:
-                result = rule.evaluate(evaluation_data, src)
-                if result is not None:
-                    return result
-        return instance.default_value
-
-    def _apply_dim_transforms(
-        self, data: dict[str, Any], dim_sources: list[Dimension | None]
-    ) -> tuple[dict[str, Any], list[Dimension | None]]:
-        """Return ``data`` and fallback sources that carry the dimension-level transforms.
-
-        Each dim source is replaced by a :class:`_TransformedSource` whose value
-        (the source's value with ``self.transforms`` applied) is stored under a
-        private key. The source's own key in ``data`` stays raw, so rules and
-        conditions that name the source themselves never see these transforms.
-        With a list-valued ``source=[a, b]`` (or ``sources=[…]``) each source is
-        transformed independently.
-        """
-        result = data
-        fallbacks: list[Dimension | None] = []
-        for source in dim_sources:
-            if source is None:
-                fallbacks.append(None)
-                continue
-            fallback = _TransformedSource(source, 'dim')
-            value = data.get(source.get_id())
-            if value is not None:
-                for transform in self.transforms:
-                    value = transform.apply(value)
-                result = {**result, fallback.get_id(): value}
-            fallbacks.append(fallback)
-        return result, fallbacks
+        evaluation_data, sources = instance._read_sources(_expand_alias_keys(data), 'dim', instance.transforms)
+        for rule in instance.rules:
+            match = rule._match(evaluation_data, sources)
+            if match is not None:
+                return match.name
+        return instance.default_value or None
 
     def get_dependencies(self) -> list[Dimension]:
         refs = self._source_dependencies()
@@ -566,6 +544,78 @@ class AllocationDimension(Dimension):
         )
 
 
+class _Evaluation:
+    """One ``CostFormation.evaluate`` call: resolves dimensions against a fixed set of inputs."""
+
+    def __init__(self, dimensions: list[Dimension], inputs: dict[str, Any], allow_missing_inputs: bool):
+        self._inputs = _expand_alias_keys(inputs)
+        self._allow_missing_inputs = allow_missing_inputs
+        self._by_id = {dim.get_id(): dim for dim in dimensions}
+        overrides = {
+            dim.override.get_reference(): dim
+            for dim in dimensions
+            if isinstance(dim, GroupDimension) and dim.override is not None
+        }
+        self._by_reference = {dim.get_reference(): dim for dim in dimensions} | overrides
+        # A dimension may share its ID with a core dimension it reads (``Region`` over ``Region()``).
+        # An input under that ID is then the core dimension's value.
+        self._external_ids = {
+            dep.get_id()
+            for dim in dimensions
+            for dep in dim.get_dependencies()
+            if dep.get_reference() not in self._by_reference
+        }
+        self._visiting: set[str] = set()
+        self._resolved: dict[str, str | None] = {}
+
+    def run(self, output_dimension_id: str) -> str | None:
+        dim = self._by_id.get(output_dimension_id) or self._by_reference.get(output_dimension_id)
+        if dim is None:
+            raise ValueError(f"Dimension '{output_dimension_id}' is not in this CostFormation")
+        return self._resolve(dim)
+
+    def _resolve(self, dim: Dimension) -> str | None:
+        dim_id = dim.get_id()
+        if dim.get_reference() in self._inputs:
+            return cast('str | None', self._inputs[dim.get_reference()])
+        if dim_id in self._inputs and dim_id not in self._external_ids:
+            return cast('str | None', self._inputs[dim_id])
+        if dim_id not in self._resolved:
+            self._resolved[dim_id] = self._compute(dim)
+        return self._resolved[dim_id]
+
+    def _resolve_dependency(self, dependency: Dimension) -> str | None:
+        dep_id = dependency.get_id()
+        dim = self._by_reference.get(dependency.get_reference())
+        if dim is not None and (dep_id == dim.get_id() or dep_id not in self._inputs):
+            return self._resolve(dim)
+        if dep_id not in self._inputs and not self._allow_missing_inputs:
+            raise ValueError(f"Required input '{dep_id}' was not provided")
+        return self._inputs.get(dep_id)
+
+    def _compute(self, dim: Dimension) -> str | None:
+        dim_id = dim.get_id()
+        if dim_id in self._visiting:
+            raise ValueError(f"Cycle detected in CostFormation involving '{dim_id}'")
+        # Allocation dimensions can't be computed — they describe how the
+        # billing system distributes spend, not a value. Under
+        # ``allow_missing_inputs=True`` treat them as ``None`` so transitive
+        # evaluation chains don't blow up.
+        if isinstance(dim, AllocationDimension):
+            if not self._allow_missing_inputs:
+                raise ValueError(
+                    f"Allocation dimension '{dim_id}' cannot be evaluated; supply it as an input "
+                    'or use allow_missing_inputs=True.'
+                )
+            return None
+        self._visiting.add(dim_id)
+        data = dict(self._inputs)
+        for dep in dim.get_dependencies():
+            data[dep.get_id()] = self._resolve_dependency(dep)
+        self._visiting.discard(dim_id)
+        return dim.evaluate(data)
+
+
 class CostFormation:
     """Top-level CostFormation object that holds a collection of dimensions"""
 
@@ -592,46 +642,16 @@ class CostFormation:
         Any value supplied in ``inputs`` is used as-is and short-circuits evaluation —
         this works for both external dimensions (Tag, Service, ...) and dimensions
         defined in this CostFormation, allowing overrides for testing or when an
-        upstream value has been precomputed.
+        upstream value has been precomputed. A dimension in this CostFormation can be
+        given by ID (``'Team'``) or by reference (``'User:Defined:Team'``), here and in
+        ``output_dimension_id``.
+
+        References resolve the way CloudZero resolves them: ``Ref('User:Defined:Team')``
+        finds ``Team`` in this CostFormation, and a CloudZero-managed dimension that one
+        of these dimensions overrides resolves to the overriding dimension.
 
         If a referenced dimension is neither in ``inputs`` nor defined in this
         CostFormation, ``ValueError`` is raised. Set ``allow_missing_inputs=True``
         to treat missing inputs as ``None`` instead.
         """
-        inputs = _expand_alias_keys(inputs)
-        by_id = {dim.get_id(): dim for dim in self.dimensions}
-        if output_dimension_id not in by_id:
-            raise ValueError(f"Dimension '{output_dimension_id}' is not in this CostFormation")
-
-        visiting: set[str] = set()
-
-        @cache
-        def resolve(dim_id: str) -> str | None:
-            if dim_id in inputs:
-                return cast('str | None', inputs[dim_id])
-            if dim_id not in by_id:
-                if not allow_missing_inputs:
-                    raise ValueError(f"Required input '{dim_id}' was not provided")
-                return None
-            if dim_id in visiting:
-                raise ValueError(f"Cycle detected in CostFormation involving '{dim_id}'")
-            dim = by_id[dim_id]
-            # Allocation dimensions can't be computed — they describe how the
-            # billing system distributes spend, not a value. Under
-            # ``allow_missing_inputs=True`` treat them as ``None`` so transitive
-            # evaluation chains don't blow up.
-            if isinstance(dim, AllocationDimension):
-                if not allow_missing_inputs:
-                    raise ValueError(
-                        f"Allocation dimension '{dim_id}' cannot be evaluated; supply it as an input "
-                        'or use allow_missing_inputs=True.'
-                    )
-                return None
-            visiting.add(dim_id)
-            data = dict(inputs)
-            for dep in dim.get_dependencies():
-                data[dep.get_id()] = resolve(dep.get_id())
-            visiting.discard(dim_id)
-            return dim.evaluate(data)
-
-        return resolve(output_dimension_id)
+        return _Evaluation(self.dimensions, inputs, allow_missing_inputs).run(output_dimension_id)
