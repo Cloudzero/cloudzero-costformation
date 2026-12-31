@@ -10,7 +10,7 @@ Most conditions accept a `source=` or `sources=` argument:
 
 - `source=SomeDimension()` — read the value from `data[SomeDimension().get_id()]`.
 - `sources=[A(), B()]` — evaluate against each source in turn; the condition is satisfied if ANY source's value matches (OR semantics, including `HasValue(False)`: it is satisfied if any source has no value). Supported by every value condition (`Equals`, `Contains`, `BeginsWith`, `EndsWith`, `Matches`, `Before`/`After` variants, `HasValue`).
-- No source — the condition inherits the source of the rule / dimension it lives inside.
+- No source — the condition inherits the source of the rule / dimension it lives inside, with its transforms. If the condition has `transforms` of its own, they replace the inherited ones.
 
 `source` and `sources` are mutually exclusive.
 

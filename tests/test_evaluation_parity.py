@@ -6,6 +6,7 @@
 import pytest
 
 from costformation import (
+    And,
     Contains,
     CostFormation,
     Elasticity,
@@ -19,6 +20,7 @@ from costformation import (
     Matches,
     MetadataRule,
     Not,
+    Or,
     Ref,
     Region,
     Split,
@@ -32,6 +34,80 @@ A, B, C = Tag('A'), Tag('B'), Tag('C')
 def _evaluate(data, **attributes):
     """Evaluate a throwaway GroupDimension with the given class attributes; unmatched rows give 'default'."""
     return type('Dim', (GroupDimension,), {'default_value': 'default', **attributes}).evaluate(data)
+
+
+# --- Transforms without a source replace the inherited ones ---
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('coalesce, expected', [(False, 'matched'), (True, 'default')])
+@pytest.mark.parametrize(
+    'rule',
+    [
+        pytest.param(GroupRule('matched', Equals('x-y'), transforms=[Lower()]), id='rule'),
+        pytest.param(GroupRule('matched', Equals('x-y', transforms=[Lower()])), id='condition'),
+    ],
+)
+def test_sourceless_transforms_should_apply_to_every_inherited_source(rule, coalesce, expected):
+    # Coalescing is inherited along with the sources, so only Tag:A is read.
+    dimension = {'sources': [A, B], 'coalesce_sources': coalesce, 'transforms': [Split('-', 1)], 'rules': [rule]}
+    assert _evaluate({'Tag:A': 'other', 'Tag:B': 'X-Y'}, **dimension) == expected
+
+
+@pytest.mark.unit
+def test_sourceless_rule_transforms_should_apply_to_the_coalesced_value():
+    rule = GroupRule('matched', Equals('x-y'), transforms=[Lower()])
+    dimension = {'sources': [A, B], 'coalesce_sources': True, 'transforms': [Split('-', 1)], 'rules': [rule]}
+    assert _evaluate({'Tag:A': None, 'Tag:B': 'X-Y'}, **dimension) == 'matched'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('transforms, expected', [([Lower()], 'x-y'), ([], 'X-Y'), (None, 'X')])
+def test_unnamed_sourceless_rule_should_take_its_name_through_its_own_transforms(transforms, expected):
+    rule = GroupRule('', HasValue(), transforms=transforms)
+    assert _evaluate({'Tag:A': 'X-Y'}, source=A, transforms=[Split('-', 1)], rules=[rule]) == expected
+
+
+@pytest.mark.unit
+def test_condition_transforms_should_not_change_the_name_of_an_unnamed_rule():
+    rule = GroupRule('', Equals('x-y', transforms=[Lower()]))
+    assert _evaluate({'Tag:A': 'X-Y'}, source=A, transforms=[Split('-', 1)], rules=[rule]) == 'X'
+
+
+@pytest.mark.unit
+def test_sourceless_gating_condition_transforms_should_replace_the_group_by_rules_transforms():
+    rule = GroupByRule(source=A, transforms=[Split('-', 1)], conditions=[Equals('x-y', transforms=[Lower()])])
+    assert _evaluate({'Tag:A': 'X-Y'}, rules=[rule]) == 'X'
+
+
+@pytest.mark.unit
+def test_nested_sourceless_conditions_should_each_use_their_own_transforms():
+    condition = Equals('x-y') & Equals('X-Y', transforms=[]) & ~Equals('x-y', transforms=[Split('-', 1)])
+    rule = GroupRule('matched', condition, transforms=[Lower()])
+    assert _evaluate({'Tag:A': 'X-Y'}, source=A, transforms=[Split('-', 1)], rules=[rule]) == 'matched'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('transforms', [[], [Split('_', 1)]])
+@pytest.mark.parametrize('extra_conditions', [[], [B.equals('never')]])
+def test_metadata_rule_should_ignore_transforms_on_a_sourceless_condition_listed_directly(transforms, extra_conditions):
+    conditions = [Equals('my-web', transforms=transforms), *extra_conditions]
+    rule = MetadataRule(A, ['web'], conditions=conditions)
+    assert _evaluate({'Tag:A': 'My_Web'}, rules=[rule]) == 'web'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    'condition',
+    [
+        pytest.param(And(Equals('My_Web', transforms=[])), id='and'),
+        pytest.param(Or(Equals('My_Web', transforms=[])), id='or'),
+        pytest.param(Not(Equals('my-web', transforms=[])), id='not'),
+    ],
+)
+def test_metadata_rule_should_apply_transforms_on_a_nested_sourceless_condition(condition):
+    rule = MetadataRule(A, ['web'], conditions=[condition])
+    assert _evaluate({'Tag:A': 'My_Web'}, rules=[rule]) == 'web'
 
 
 # --- Conditions on a rule are ORed ---

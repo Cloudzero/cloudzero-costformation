@@ -114,6 +114,10 @@ class Dimension(ABC):
         """Return Dimension instances this one reads during evaluation."""
         return []
 
+    def _untransformed(self) -> 'Dimension':
+        """Return the source to read when a lower level's transforms replace the ones applied to this one."""
+        return self
+
     @classmethod
     def evaluate(cls, data: dict[str, Any]) -> str | None:
         """Compute this dimension's value from ``data``. Overridden by GroupDimension
@@ -157,6 +161,9 @@ class _TransformedSource(ReferenceOnlyDimension):
 
     def get_reference(self) -> str:
         return self.source.get_reference()
+
+    def _untransformed(self) -> Dimension:
+        return self.source
 
 
 class _CoalescedSource(ReferenceOnlyDimension):
@@ -296,7 +303,8 @@ class GroupDimension(Dimension, _SourceInfoBlock):
 
         Dimension-level transforms apply only to the dimension's own source
         reference, i.e. the fallback that sourceless conditions and rules without
-        a source of their own read. A rule or condition that names a source
+        a source of their own read. If such a rule or condition has transforms,
+        they replace the dimension's. A rule or condition that names a source
         itself reads the raw value plus only its own transforms, even when it
         names the dimension's source. This mirrors production CFDL, which keys
         each source reference by (source, transforms).

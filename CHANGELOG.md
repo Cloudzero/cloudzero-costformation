@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1]
+
+### Changed
+- `transforms` on a `GroupRule` or condition that has no source now apply to the source it inherits, matching a change in CloudZero. They replace the inherited transforms rather than adding to them. Previously they were ignored. As in CloudZero, they are still ignored on a sourceless condition listed directly in the `conditions` of a `MetadataRule`.
+- `transforms=[]` on a `GroupRule` or condition is now emitted as `Transforms: []`. Without a source of its own, that rule or condition reads the inherited source with no transforms. Leaving `transforms` out still keeps the inherited ones.
+
 ## [0.5.0]
 
 Fixes that make local evaluation return what CloudZero returns for the same definition.
