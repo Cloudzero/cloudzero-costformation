@@ -1,6 +1,6 @@
 # Transforms
 
-Transforms normalize a source value before it's evaluated against conditions. They can be applied at the dimension level (to every rule's source value) or at the rule level (to a specific rule's source).
+Transforms normalize a source value before it's evaluated against conditions. They can be applied at the dimension, rule or condition level, and apply only to that level's own source: sourceless conditions (and, for dimension transforms, rules without a source) read the transformed value, while anything that names a source reads it raw. Transforms on a rule or condition with no source of its own are ignored. See [group-dimension.md → Transform scope](group-dimension.md#transform-scope).
 
 CloudZero docs: [CFDL Reference → Transforms](https://docs.cloudzero.com/docs/cfdl-reference#transforms).
 

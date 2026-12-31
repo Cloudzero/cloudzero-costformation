@@ -21,6 +21,36 @@ def _normalize_metadata_search_value(value: str) -> str:
     return value.lower().translate(_NORMALIZATION_TRANSLATE)
 
 
+def _transform_value(value: str | None, transforms: list[Transform]) -> str | None:
+    """Apply ``transforms`` in order; return None if a Split produces ``''``.
+
+    Production wraps an out-of-range :class:`Split` in ``NULLIF(..., '')``, so
+    the ref becomes NULL; ``None`` models that as "missing".
+    """
+    if value is None:
+        return None
+    for transform in transforms:
+        value = transform.apply(value)
+        if isinstance(transform, Split) and value == '':
+            return None
+    return value
+
+
+def _apply_rule_transforms(
+    data: dict[str, Any], source: 'Dimension', transforms: list[Transform]
+) -> tuple[dict[str, Any], 'Dimension']:
+    """Return ``data`` plus a fallback source that reads ``source`` through ``transforms``.
+
+    Mirrors production CFDL, which applies a rule's Transforms only to the rule's
+    own Source reference. Sourceless conditions (and a nameless Group rule's
+    output) read the fallback; conditions that name the source read its raw value.
+    """
+    from costformation.dimensions import _TransformedSource
+
+    fallback = _TransformedSource(source, 'rule')
+    return {**data, fallback.get_id(): _transform_value(data.get(source.get_id()), transforms)}, fallback
+
+
 class Rule(_SourceInfoBase, ABC):
     """Abstract base class for CFDL rules.
 
@@ -38,6 +68,11 @@ class Rule(_SourceInfoBase, ABC):
     the dimension-level source (CFDL atomic-override semantics). The dimension's
     primary source is supplied as a *fallback* (``dim_source``) and is only used
     when the rule has no source of its own.
+
+    **Transforms.** Rule-level ``transforms`` apply only to the rule's own source
+    reference, which sourceless conditions read. Conditions that name a source
+    read it raw. A rule with ``transforms`` but no source of its own ignores
+    them, as production does.
     """
 
     _TYPE: str = ''
@@ -79,7 +114,8 @@ class GroupRule(_SourceInfoBlock, Rule):
         source: Optional single-source override (overrides dimension source for sourceless conditions).
         sources: Optional multi-source override; first source is primary for sourceless conditions.
         coalesce_sources: With ``sources``, emit ``CoalesceSources: True``.
-        transforms: Transforms applied to the source value before condition evaluation.
+        transforms: Transforms applied to the rule's own source value, which sourceless
+            conditions read. Ignored when the rule has no source of its own.
     """
 
     _TYPE = 'Group'
@@ -114,17 +150,22 @@ class GroupRule(_SourceInfoBlock, Rule):
     def evaluate(self, data: dict[str, Any], dim_source: 'Dimension | None') -> str | None:
         """Evaluate this rule against ``data``; return the produced group name on match, else None.
 
-        When the rule has a resolvable source, rule-level transforms are applied to
-        that source's value before condition evaluation. The condition is otherwise
-        free to resolve its own sources via ``Condition.source`` / ``Condition.sources``.
+        Rule-level transforms apply only to the rule's own source: sourceless
+        conditions read the transformed value, while conditions that name a source
+        read it raw. Without a source of its own, the rule ignores its transforms
+        and passes ``dim_source`` through unchanged (production CFDL inherits the
+        parent's whole source definition in that case).
 
         When ``self.name`` is non-empty, that's the produced name. When ``self.name`` is
         empty, the rule produces the (possibly transformed) source value as a dynamic
         name — a CFDL convention used to fold "GroupBy with a gating condition" into a
         single Group rule.
         """
-        effective_source = self._resolve_source(dim_source)
-        evaluation_data = self._apply_transforms(data, effective_source) if effective_source is not None else data
+        own_source = self._first_source_dimension()
+        effective_source = own_source or dim_source
+        evaluation_data = data
+        if own_source is not None and self.transforms:
+            evaluation_data, effective_source = _apply_rule_transforms(data, own_source, self.transforms)
         if not self.condition.evaluate(evaluation_data, effective_source):
             return None
         if self.name:
@@ -135,27 +176,6 @@ class GroupRule(_SourceInfoBlock, Rule):
 
     def get_dependencies(self) -> list['Dimension']:
         return self._source_dependencies() + self.condition.get_dependencies()
-
-    def _apply_transforms(self, data: dict[str, Any], source: 'Dimension') -> dict[str, Any]:
-        """Apply rule-level transforms to ``source``'s value in ``data``.
-
-        Mirrors production CFDL: a :class:`Split` whose index lands out of range
-        produces ``''``, which production wraps in ``NULLIF(..., '')`` so the
-        ref becomes NULL. We model that by storing ``None`` in the returned
-        data dict — subsequent conditions reading the source see "missing".
-        """
-        if not self.transforms:
-            return data
-        source_id = source.get_id()
-        value = data.get(source_id)
-        if value is None:
-            return data
-        for transform in self.transforms:
-            value = transform.apply(value)
-            if isinstance(transform, Split) and value == '':
-                value = None
-                break
-        return {**data, source_id: value}
 
 
 class GroupByRule(_SourceInfoBlock, Rule):
@@ -168,7 +188,8 @@ class GroupByRule(_SourceInfoBlock, Rule):
             CFDL emits ``Source: [...]`` for use with ``Format: '{0} - {1}'``.
         sources: Alternative to ``source`` — list of dimensions tried with coalesce logic.
         coalesce_sources: With ``sources``, use the first non-null value.
-        transforms: Optional transforms applied to source values.
+        transforms: Optional transforms applied to source values. Sourceless gating
+            conditions read the primary source with these transforms applied.
         conditions: Optional gating conditions; if any is false, the rule produces no group.
         format: Optional format string applied to the produced group name.
     """
@@ -219,10 +240,8 @@ class GroupByRule(_SourceInfoBlock, Rule):
         is taken, transforms applied, then the format (default ``'{0}'``) emits
         the result.
         """
-        gating_source = self._resolve_source(dim_source)
-        for condition in self.conditions:
-            if not condition.evaluate(data, gating_source):
-                return None
+        if not self._passes_gate(data, dim_source):
+            return None
 
         source_dims = self._source_dependencies()
         if not source_dims:
@@ -255,6 +274,14 @@ class GroupByRule(_SourceInfoBlock, Rule):
             refs.extend(c.get_dependencies())
         return refs
 
+    def _passes_gate(self, data: dict[str, Any], dim_source: 'Dimension | None') -> bool:
+        """True if every gating condition holds; sourceless ones read the transformed primary source."""
+        gating_data, gating_source = data, self._resolve_source(dim_source)
+        primary = self._first_source_dimension()
+        if primary is not None and self.transforms:
+            gating_data, gating_source = _apply_rule_transforms(data, primary, self.transforms)
+        return all(condition.evaluate(gating_data, gating_source) for condition in self.conditions)
+
     def _coalesced_source_value(self, data: dict[str, Any]) -> Any:
         if self.sources:
             for source_dim in self.sources:
@@ -267,13 +294,7 @@ class GroupByRule(_SourceInfoBlock, Rule):
 
     def _apply_transforms_to_value(self, value: str) -> str | None:
         """Apply ``self.transforms``; return None if a Split produces ``''`` (production NULLIF)."""
-        if not self.transforms:
-            return value
-        for transform in self.transforms:
-            value = transform.apply(value)
-            if isinstance(transform, Split) and value == '':
-                return None
-        return value
+        return _transform_value(value, self.transforms)
 
 
 class MetadataRule(Rule):

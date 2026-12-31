@@ -138,6 +138,27 @@ class ReferenceOnlyDimension(Dimension):
         )
 
 
+class _TransformedSource(ReferenceOnlyDimension):
+    """Evaluation-only stand-in for a source read through one level's transforms.
+
+    ``GroupDimension.evaluate`` and Group/GroupBy rules pass this to the next
+    level down as the fallback source, with the transformed value stored in the
+    evaluation data under :meth:`get_id`. That id cannot collide with a real
+    dimension id, so rules and conditions that name the underlying source read
+    its raw value instead. ``scope`` keeps dimension- and rule-level ids apart.
+    """
+
+    def __init__(self, source: Dimension, scope: str):
+        self.source = source
+        self.scope = scope
+
+    def get_id(self) -> str:
+        return f'<{self.scope}-transformed>{self.source.get_id()}'
+
+    def get_reference(self) -> str:
+        return self.source.get_reference()
+
+
 class CoreDimension(ReferenceOnlyDimension):
     """Core dimensions - cloud provider primitives that are never defined in CostFormation YAML
 
@@ -234,18 +255,24 @@ class GroupDimension(Dimension, _SourceInfoBlock):
         """Evaluate ``data`` against this dimension's rules in order.
 
         Returns the first matching rule's group name, otherwise ``default_value``
-        (or ``None`` if unset). Dimension-level transforms are applied to the
-        primary source's value before rules see the data; rules then apply their
-        own source resolution and (for ``GroupRule`` / ``GroupByRule``) any
-        rule-level transforms.
+        (or ``None`` if unset).
+
+        Dimension-level transforms apply only to the dimension's own source
+        reference, i.e. the fallback that sourceless conditions and rules without
+        a source of their own read. A rule or condition that names a source
+        itself reads the raw value plus only its own transforms, even when it
+        names the dimension's source. This mirrors production CFDL, which keys
+        each source reference by (source, transforms).
         """
         instance = cls()
-        evaluation_data = instance._apply_dim_transforms(_expand_alias_keys(data))
+        evaluation_data = _expand_alias_keys(data)
         # When the dim has a list-valued source/sources, sourceless gating conditions
         # in rules must OR across all of them (CFDL multi-source semantics). Iterate
         # each dim source as the fallback per rule. A dim with no source falls back
         # to a single ``None`` so rules with sourced conditions still run.
         dim_sources: list[Dimension | None] = list(instance._source_dependencies()) or [None]
+        if instance.transforms:
+            evaluation_data, dim_sources = instance._apply_dim_transforms(evaluation_data, dim_sources)
         for rule in cls.rules:
             for src in dim_sources:
                 result = rule.evaluate(evaluation_data, src)
@@ -253,25 +280,32 @@ class GroupDimension(Dimension, _SourceInfoBlock):
                     return result
         return instance.default_value
 
-    def _apply_dim_transforms(self, data: dict[str, Any]) -> dict[str, Any]:
-        """Apply dimension-level transforms to every source value in ``data``.
+    def _apply_dim_transforms(
+        self, data: dict[str, Any], dim_sources: list[Dimension | None]
+    ) -> tuple[dict[str, Any], list[Dimension | None]]:
+        """Return ``data`` and fallback sources that carry the dimension-level transforms.
 
-        When the dim has a list-valued ``source=[a, b]`` (or ``sources=[…]``),
-        transforms apply to each source's value independently — matching
-        production CFDL, which lowers/normalizes each source before rules see it.
+        Each dim source is replaced by a :class:`_TransformedSource` whose value
+        (the source's value with ``self.transforms`` applied) is stored under a
+        private key. The source's own key in ``data`` stays raw, so rules and
+        conditions that name the source themselves never see these transforms.
+        With a list-valued ``source=[a, b]`` (or ``sources=[…]``) each source is
+        transformed independently.
         """
-        if not self.transforms:
-            return data
         result = data
-        for source in self._source_dependencies():
-            source_id = source.get_id()
-            value = result.get(source_id)
-            if value is None:
+        fallbacks: list[Dimension | None] = []
+        for source in dim_sources:
+            if source is None:
+                fallbacks.append(None)
                 continue
-            for transform in self.transforms:
-                value = transform.apply(value)
-            result = {**result, source_id: value}
-        return result
+            fallback = _TransformedSource(source, 'dim')
+            value = data.get(source.get_id())
+            if value is not None:
+                for transform in self.transforms:
+                    value = transform.apply(value)
+                result = {**result, fallback.get_id(): value}
+            fallbacks.append(fallback)
+        return result, fallbacks
 
     def get_dependencies(self) -> list[Dimension]:
         refs = self._source_dependencies()

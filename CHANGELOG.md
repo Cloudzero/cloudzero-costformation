@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1]
+
+### Fixed
+- `GroupDimension.evaluate` no longer applies dimension-level `transforms` to rules and conditions that name a source themselves, even when it is the dimension's own source. As in production CFDL, those read the raw value plus only their own transforms; dimension transforms apply only to sourceless conditions and rules without a source. For example, a `GroupByRule(source=CloudProvider())` in a dimension with `transforms = [Lower()]` now evaluates to `CoreWeave`, not `coreweave`. Serialized CFDL is unchanged.
+- Rule-level `transforms` on `GroupRule` and `GroupByRule` follow the same scoping: they apply only to the rule's own source, which sourceless conditions and the rule's output read. Conditions that name a source read it raw. A rule with `transforms` but no `source` of its own now ignores them, as production does.
+- A `GroupByRule`'s sourceless gating conditions now read the transformed source value, as production does. Previously they read the raw value.
+- Condition-level `transforms` on a condition with no `source` / `sources` are now ignored, as production does. Previously they were applied to the inherited source.
+
 ## [0.4.0]
 
 ### Added

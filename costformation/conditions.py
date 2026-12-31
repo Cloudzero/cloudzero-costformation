@@ -102,8 +102,12 @@ class _ValueCondition(Condition, Generic[T]):
         making the result NULL. We model that by returning ``None`` once any
         Split in the chain produces ``''`` — subsequent transforms are not
         applied (NULL propagates through ``LOWER`` etc. in Snowflake).
+
+        Transforms apply only to the condition's own ``source`` / ``sources``.
+        A sourceless condition ignores them and reads the rule's (or
+        dimension's) source reference unchanged, as production does.
         """
-        if not self.transforms:
+        if not self.transforms or (self.source is None and not self.sources):
             return value
         for t in self.transforms:
             value = t.apply(value)
