@@ -340,9 +340,8 @@ def test_group_dimension_evaluate_should_emit_transformed_value_for_nameless_sou
     assert Nameless.evaluate({'Service': 'AmazonEC2'}) == 'amazonec2'
 
 
-# The tests below mirror dimensions published to a CloudZero test org, whose
-# production results are noted per test. A level's Transforms apply only to that
-# level's source. A level without a Source inherits its parent's; its own
+# The tests below note the production result per test. A level's Transforms apply only
+# to that level's source. A level without a Source inherits its parent's; its own
 # Transforms then replace the parent's rather than stacking on them (CP-53674).
 
 
