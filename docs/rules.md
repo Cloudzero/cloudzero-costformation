@@ -68,7 +68,7 @@ GroupRule(
 | `source` | Optional single-source override. When set, sourceless conditions in this rule resolve against it instead of the dimension's source. |
 | `sources` | Optional multi-source override (emitted as YAML `Sources:`). The rule matches if any of the sources satisfies its condition. |
 | `coalesce_sources` | Emits `CoalesceSources: true`: sourceless conditions read only the first source that has a value. |
-| `transforms` | Applied to the rule's own `source` / `sources` value, which sourceless conditions read. Conditions that name a source read it raw. Ignored when the rule has no source of its own; dimension-level transforms never apply to a rule that has one. |
+| `transforms` | Applied to the rule's source value, which sourceless conditions read. Conditions that name a source read it raw. If the rule has no source of its own, they apply to the dimension's source in place of the dimension's transforms: `transforms=[]` removes those, and leaving `transforms` out keeps them. Dimension-level transforms never apply to a rule that has a source. |
 
 ### Example
 
@@ -187,7 +187,7 @@ Exactly one of `source` or `sources` must be specified; `values` is required.
 | `coalesce_sources` | Emits `CoalesceSources: true`: only the first source that has a value is searched. |
 | `values` | Ordered list of patterns. Plain strings match as substrings; dicts are `{output_name: [substring, ...]}` — any substring match yields `output_name`. Use one name per dict; only the first is used. Names and patterns can contain only letters, numbers, spaces and dashes. |
 | `format` | Optional format string applied to the returned name. |
-| `conditions` | Gating conditions — the rule applies only if at least one is true. Use `&` to require several. Sourceless conditions read the source value as `Normalize` would write it (`Amazon EC2` is read as `amazon-ec2`). |
+| `conditions` | Gating conditions — the rule applies only if at least one is true. Use `&` to require several. Sourceless conditions read the source value as `Normalize` would write it (`Amazon EC2` is read as `amazon-ec2`). `transforms` on a sourceless condition listed here are ignored, but inside `And`, `Or` or `Not` they replace that normalization. To avoid the difference, give the condition a source. |
 
 `MetadataRule` does **not** accept `transforms` — passing it raises `TypeError`.
 

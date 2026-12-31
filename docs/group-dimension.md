@@ -72,13 +72,25 @@ A dimension with no `source` still runs its rules: rules and conditions that nam
 
 ### Transform scope
 
-As in production CFDL, each level's `transforms` apply only to that level's own source, and a level's own source replaces the inherited one along with its transforms:
+As in production CFDL, a level's own source replaces the inherited one along with its transforms. A rule or condition with `transforms` but no source reads the inherited source, and its `transforms` replace the inherited ones rather than adding to them:
 
 - With several coalesced sources, the source is chosen first and transforms apply to its value. If a transform leaves no value, the other sources are not tried.
 - **Dimension** `transforms` reach sourceless conditions, and rules without a `source` of their own.
-- **Rule** `transforms` reach that rule's sourceless conditions, a `GroupByRule`'s output, and a nameless `GroupRule`'s output. A rule with `transforms` but no `source` ignores them.
-- **Condition** `transforms` apply to the condition's own `source` / `sources`. A sourceless condition ignores them.
+- **Rule** `transforms` reach that rule's sourceless conditions, a `GroupByRule`'s output, and a nameless `GroupRule`'s output. Without a `source`, the rule applies them to the dimension's source in place of the dimension's transforms.
+- **Condition** `transforms` apply to the condition's own `source` / `sources`. A sourceless condition applies them to the inherited source in place of the rule's or dimension's transforms. The exception is a condition listed directly in a `MetadataRule`; see [rules.md](rules.md#metadatarule).
 - A rule or condition that names a source reads its raw value plus only its own transforms, even when it names the same dimension as the level above.
+- On a rule or condition without a source, `transforms=[]` removes the inherited transforms, while leaving `transforms` out keeps them.
+
+```python
+class Provider(GroupDimension):
+    source = CloudProvider()
+    transforms = [Upper()]
+    rules = [
+        GroupRule('Amazon', Equals('aws'), transforms=[Lower()]),  # reads CloudProvider in lowercase
+        GroupRule('Google', Equals('GCP')),                        # reads CloudProvider in uppercase
+        GroupRule('Azure', Equals('Azure'), transforms=[]),        # reads CloudProvider unchanged
+    ]
+```
 
 See [rules.md](rules.md) for each rule type in detail.
 

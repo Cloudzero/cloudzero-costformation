@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1]
+
+### Changed
+- `transforms` on a `GroupRule` or condition that has no source now apply to the source it inherits, matching a change in CloudZero. They replace the inherited transforms rather than adding to them. Previously they were ignored. As in CloudZero, they are still ignored on a sourceless condition listed directly in the `conditions` of a `MetadataRule`.
+- `transforms=[]` on a `GroupRule` or condition is now emitted as `Transforms: []`. Without a source of its own, that rule or condition reads the inherited source with no transforms. Leaving `transforms` out still keeps the inherited ones.
+
 ## [0.5.0]
+
+Not published separately; these changes first ship in 0.5.1.
 
 Fixes that make local evaluation return what CloudZero returns for the same definition.
 
@@ -41,6 +49,8 @@ Fixes that make local evaluation return what CloudZero returns for the same defi
 - Documentation for `Clean`, `Normalize`, `Trim`, `Split` and `HasValue` now describes what they do.
 
 ## [0.4.1]
+
+Not published separately; these changes first ship in 0.5.1.
 
 ### Fixed
 - `GroupDimension.evaluate` no longer applies dimension-level `transforms` to rules and conditions that name a source themselves, even when it is the dimension's own source. As in production CFDL, those read the raw value plus only their own transforms; dimension transforms apply only to sourceless conditions and rules without a source. For example, a `GroupByRule(source=CloudProvider())` in a dimension with `transforms = [Lower()]` now evaluates to `CoreWeave`, not `coreweave`. Serialized CFDL is unchanged.

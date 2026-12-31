@@ -81,7 +81,7 @@ class _ValueCondition(Condition, Generic[T]):
                 result['Sources'] = [s.get_reference() for s in self.sources]
         elif self.source:
             result['Source'] = self.source.get_reference()
-        if self.transforms:
+        if self.transforms is not None:
             result['Transforms'] = [t.to_dict() for t in self.transforms]
         return result
 
@@ -98,14 +98,20 @@ class _ValueCondition(Condition, Generic[T]):
 
         Mirrors production CFDL: condition-level transforms wrap the source
         ref before the comparison. ``None`` means the result has no value.
-
-        Transforms apply only to the condition's own ``source`` / ``sources``.
-        A sourceless condition ignores them and reads the rule's (or
-        dimension's) source reference unchanged, as production does.
         """
-        if not self.transforms or (self.source is None and not self.sources):
-            return value
-        return apply_transforms(value, self.transforms)
+        return apply_transforms(value, self.transforms) if self.transforms else value
+
+    def _own_or_inherited_source(self, inherited: Optional['Dimension']) -> 'Dimension':
+        """Return the single source to read, before this condition's own transforms.
+
+        A condition without a source reads the one it inherits from its rule or dimension.
+        If the condition has transforms they replace the inherited ones, so an empty list
+        means no transforms at all, while ``None`` keeps the inherited ones.
+        """
+        source = self.source or inherited
+        if source is None:
+            raise ValueError(f'{self._yaml_key} requires a source dimension for evaluation')
+        return source if self.transforms is None else source._untransformed()
 
 
 class _SourcedCondition(_ValueCondition[T]):
@@ -146,10 +152,7 @@ class _SourcedCondition(_ValueCondition[T]):
                 if self._matches(transformed):
                     return True
             return False
-        actual_source = self.source or source
-        if actual_source is None:
-            raise ValueError(f'{self._yaml_key} requires a source dimension for evaluation')
-        actual_value = actual_source._read(data)
+        actual_value = self._own_or_inherited_source(source)._read(data)
         if actual_value is None:
             return False
         transformed = self._apply_transforms(str(actual_value))
@@ -483,10 +486,7 @@ class HasValue(_ValueCondition[bool]):
     def evaluate(self, data: dict[str, Any], source: Optional['Dimension'] = None) -> bool:
         if self.sources:
             return any(self._resolved_has_value(s._read(data)) == self.value for s in self.sources)
-        actual_source = self.source or source
-        if actual_source is None:
-            raise ValueError('HasValue requires a source dimension for evaluation')
-        return self._resolved_has_value(actual_source._read(data)) == self.value
+        return self._resolved_has_value(self._own_or_inherited_source(source)._read(data)) == self.value
 
     def _resolved_has_value(self, actual_value: Any) -> bool:
         """Apply self.transforms (if any), then check production ``IS NOT NULL`` semantics."""

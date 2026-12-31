@@ -1,12 +1,13 @@
 # SPDX-FileCopyrightText: Copyright (c) CloudZero, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import copy
 import re
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional, Union
 
-from costformation._source_info import _SourceInfoBase, _SourceInfoBlock
-from costformation.conditions import Condition
+from costformation._source_info import _SourceInfoBase, _SourceInfoBlock, _transform_sources
+from costformation.conditions import Condition, _ValueCondition
 from costformation.transforms import _NORMALIZATION_TRANSLATE, Normalize, Transform
 
 if TYPE_CHECKING:
@@ -56,6 +57,15 @@ def _source_satisfying(
     return False, None
 
 
+def _without_sourceless_transforms(condition: Condition) -> Condition:
+    """Return ``condition`` without its transforms if it has no source."""
+    if not isinstance(condition, _ValueCondition) or condition.transforms is None or condition.get_dependencies():
+        return condition
+    condition = copy.copy(condition)
+    condition.transforms = None
+    return condition
+
+
 class Rule(_SourceInfoBase, ABC):
     """Abstract base class for CFDL rules.
 
@@ -75,10 +85,10 @@ class Rule(_SourceInfoBase, ABC):
     source of its own. A sourceless condition holds if any of the sources satisfies
     it; with ``coalesce_sources`` only the first source with a value is read.
 
-    **Transforms.** Rule-level ``transforms`` apply only to the rule's own source
-    reference, which sourceless conditions read. Conditions that name a source
-    read it raw. A rule with ``transforms`` but no source of its own ignores
-    them, as production does.
+    **Transforms.** Rule-level ``transforms`` apply to the rule's sources, which
+    sourceless conditions read. Conditions that name a source read it raw. A rule
+    with ``transforms`` but no source of its own applies them to the dimension's
+    sources in place of the dimension's transforms.
     """
 
     _TYPE: str = ''
@@ -146,8 +156,9 @@ class GroupRule(_SourceInfoBlock, _BuiltInRule):
         source: Optional single-source override (overrides dimension source for sourceless conditions).
         sources: Optional multi-source override; a sourceless condition holds if any source satisfies it.
         coalesce_sources: Read only the first source that has a value.
-        transforms: Transforms applied to the rule's own source value, which sourceless
-            conditions read. Ignored when the rule has no source of its own.
+        transforms: Transforms applied to the rule's source value, which sourceless
+            conditions read. If the rule has no source of its own, they replace the
+            dimension's transforms; an empty list removes them, and None keeps them.
     """
 
     _TYPE = 'Group'
@@ -168,15 +179,23 @@ class GroupRule(_SourceInfoBlock, _BuiltInRule):
             coalesce_sources=coalesce_sources,
             transforms=transforms,
         )
+        self._transforms_given = transforms is not None
         self.name = name
         self.condition = condition
         self._check_group_name_source(self)
+
+    @property
+    def _has_own_transforms(self) -> bool:
+        # ``transforms`` is [] both when omitted and when given as []. It can also be filled in later.
+        return self._transforms_given or bool(self.transforms)
 
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {'Type': self._TYPE}
         if self.name:
             result['Name'] = self.name
         result.update(self._source_info_dict())
+        if self._has_own_transforms:
+            result['Transforms'] = [t.to_dict() for t in self.transforms]
         result['Conditions'] = self.condition.to_conditions_list()
         return result
 
@@ -191,19 +210,24 @@ class GroupRule(_SourceInfoBlock, _BuiltInRule):
     def _match_sources(self, data: dict[str, Any], dim_sources: list['Dimension']) -> _RuleMatch | None:
         """Match when the condition holds.
 
-        Rule-level transforms apply only to the rule's own source: sourceless
-        conditions read the transformed value, while conditions that name a source
-        read it raw. Without a source of its own, the rule ignores its transforms
-        and reads ``dim_sources`` unchanged (production CFDL inherits the parent's
-        whole source definition in that case).
+        Sourceless conditions read the rule's sources with its transforms applied,
+        while conditions that name a source read it raw. A rule without a source of
+        its own reads ``dim_sources``, and any transforms it has replace the
+        dimension's.
 
         When ``self.name`` is non-empty, that's the produced name. When ``self.name`` is
         empty, the rule produces the (possibly transformed) source value as a dynamic
         name — a CFDL convention used to fold "GroupBy with a gating condition" into a
         single Group rule. The rule still matches if that source has no value.
         """
-        data, own_sources = self._read_sources(data, 'rule', self.transforms)
-        matched, source = _source_satisfying([self.condition], data, own_sources or dim_sources)
+        if self._source_dependencies():
+            data, sources = self._read_sources(data, 'rule', self.transforms)
+        elif self._has_own_transforms:
+            untransformed = [source._untransformed() for source in dim_sources]
+            data, sources = _transform_sources(data, untransformed, 'rule', self.transforms)
+        else:
+            sources = dim_sources
+        matched, source = _source_satisfying([self.condition], data, sources)
         if not matched:
             return None
         if self.name:
@@ -305,6 +329,8 @@ class MetadataRule(_BuiltInRule):
         format: Optional format string applied to the matched name.
         conditions: Optional gating conditions; the rule produces no group unless at least
             one holds. Sourceless ones read the rule's sources with ``Normalize`` applied.
+            Transforms on a sourceless condition are ignored, unless it is inside an
+            ``And``, ``Or`` or ``Not``, where they replace ``Normalize``.
     """
 
     _TYPE = 'Metadata'
@@ -350,7 +376,8 @@ class MetadataRule(_BuiltInRule):
         rule into one Group rule per ``value_group`` in CASE order).
         """
         data, sources = self._read_sources(data, 'rule', [Normalize()])
-        if self.conditions and not _source_satisfying(self.conditions, data, sources)[0]:
+        conditions = [_without_sourceless_transforms(condition) for condition in self.conditions]
+        if conditions and not _source_satisfying(conditions, data, sources)[0]:
             return None
 
         normalized_sources = [value for source in sources if (value := source._read(data)) is not None]

@@ -26,6 +26,22 @@ if TYPE_CHECKING:
     from costformation.dimensions import Dimension
 
 
+def _transform_sources(
+    data: dict[str, Any], sources: list['Dimension'], scope: str, transforms: list[Transform]
+) -> tuple[dict[str, Any], list['Dimension']]:
+    """Return ``data`` plus the transformed value of each source, and the sources to read them by.
+
+    The results are stored under private keys, so anything that names a source still reads it raw.
+    """
+    from costformation.dimensions import _TransformedSource
+
+    if not transforms:
+        return data, sources
+    transformed = [_TransformedSource(source, scope) for source in sources]
+    data = {**data, **{t.get_id(): apply_transforms(t.source._read(data), transforms) for t in transformed}}
+    return data, list(transformed)
+
+
 class _SourceInfoBase:
     """``Source`` / ``Sources`` / ``CoalesceSources`` block (no ``Transforms``)."""
 
@@ -85,11 +101,9 @@ class _SourceInfoBase:
         """Return ``data`` plus the sources this level reads, coalesced and transformed.
 
         Coalesced sources become one source holding the first value found; ``transforms``
-        apply after that. Otherwise each source is transformed on its own. The results are
-        stored under private keys, so anything that names a source still reads it raw.
-        Returns no sources when this level declares none and should inherit its parent's.
+        apply after that. Otherwise each source is transformed on its own. Returns no sources when this level declares none and should inherit its parent's.
         """
-        from costformation.dimensions import _CoalescedSource, _TransformedSource
+        from costformation.dimensions import _CoalescedSource
 
         sources = self._source_dependencies()
         if self.coalesce_sources and len(sources) > 1:
@@ -97,11 +111,7 @@ class _SourceInfoBase:
             values = (source._read(data) for source in sources)
             data = {**data, coalesced.get_id(): next((v for v in values if v is not None), None)}
             sources = [coalesced]
-        if transforms:
-            transformed = [_TransformedSource(source, scope) for source in sources]
-            data = {**data, **{t.get_id(): apply_transforms(t.source._read(data), transforms) for t in transformed}}
-            return data, list(transformed)
-        return data, sources
+        return _transform_sources(data, sources, scope, transforms)
 
 
 class _SourceInfoBlock(_SourceInfoBase):
