@@ -183,7 +183,7 @@ class GroupRule(_SourceInfoBlock, Rule):
             return None
         if self.name:
             return _RuleMatch(self.name)
-        return _RuleMatch(data.get(source.get_id())) if source is not None else None
+        return _RuleMatch(source._read(data)) if source is not None else None
 
     def get_dependencies(self) -> list['Dimension']:
         return self._source_dependencies() + self.condition.get_dependencies()
@@ -197,7 +197,7 @@ class GroupByRule(_SourceInfoBlock, Rule):
     Attributes:
         source: Single dimension or list of dimensions to group by. With a list,
             CFDL emits ``Source: [...]`` for use with ``Format: '{0} - {1}'``.
-        sources: Alternative to ``source`` — list of dimensions tried with coalesce logic.
+        sources: Alternative to ``source``. Without ``coalesce_sources`` the values are joined, as with a list.
         coalesce_sources: Read only the first source that has a value.
         transforms: Optional transforms applied to source values. Sourceless gating
             conditions read the sources with these transforms applied.
@@ -245,7 +245,7 @@ class GroupByRule(_SourceInfoBlock, Rule):
         source values with a space.
         """
         data, sources = self._read_sources(data, 'rule', self.transforms)
-        values = [data.get(source.get_id()) for source in sources]
+        values = [source._read(data) for source in sources]
         if not values or any(value is None for value in values):
             return None
         if self.conditions and not _source_satisfying(self.conditions, data, sources)[0]:
@@ -328,7 +328,7 @@ class MetadataRule(Rule):
         if self.conditions and not _source_satisfying(self.conditions, data, sources)[0]:
             return None
 
-        normalized_sources = [value for source in sources if (value := data.get(source.get_id())) is not None]
+        normalized_sources = [value for source in sources if (value := source._read(data)) is not None]
         for value_pattern in self.values:
             output = self._match_pattern_against_sources(value_pattern, normalized_sources)
             if output is not None:

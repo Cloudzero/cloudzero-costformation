@@ -137,7 +137,7 @@ class _SourcedCondition(_ValueCondition[T]):
     def evaluate(self, data: dict[str, Any], source: Optional['Dimension'] = None) -> bool:
         if self.sources:
             for s in self.sources:
-                v = data.get(s.get_id())
+                v = s._read(data)
                 if v is None:
                     continue
                 transformed = self._apply_transforms(str(v))
@@ -149,7 +149,7 @@ class _SourcedCondition(_ValueCondition[T]):
         actual_source = self.source or source
         if actual_source is None:
             raise ValueError(f'{self._yaml_key} requires a source dimension for evaluation')
-        actual_value = data.get(actual_source.get_id())
+        actual_value = actual_source._read(data)
         if actual_value is None:
             return False
         transformed = self._apply_transforms(str(actual_value))
@@ -474,11 +474,11 @@ class HasValue(_ValueCondition[bool]):
 
     def evaluate(self, data: dict[str, Any], source: Optional['Dimension'] = None) -> bool:
         if self.sources:
-            return any(self._resolved_has_value(data.get(s.get_id())) == self.value for s in self.sources)
+            return any(self._resolved_has_value(s._read(data)) == self.value for s in self.sources)
         actual_source = self.source or source
         if actual_source is None:
             raise ValueError('HasValue requires a source dimension for evaluation')
-        return self._resolved_has_value(data.get(actual_source.get_id())) == self.value
+        return self._resolved_has_value(actual_source._read(data)) == self.value
 
     def _resolved_has_value(self, actual_value: Any) -> bool:
         """Apply self.transforms (if any), then check production ``IS NOT NULL`` semantics."""

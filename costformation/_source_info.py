@@ -94,12 +94,12 @@ class _SourceInfoBase:
         sources = self._source_dependencies()
         if self.coalesce_sources and len(sources) > 1:
             coalesced = _CoalescedSource(sources)
-            values = (data.get(source.get_id()) for source in sources)
+            values = (source._read(data) for source in sources)
             data = {**data, coalesced.get_id(): next((v for v in values if v is not None), None)}
             sources = [coalesced]
         if transforms:
             transformed = [_TransformedSource(source, scope) for source in sources]
-            data = {**data, **{t.get_id(): apply_transforms(data.get(t.source.get_id()), transforms) for t in transformed}}
+            data = {**data, **{t.get_id(): apply_transforms(t.source._read(data), transforms) for t in transformed}}
             return data, list(transformed)
         return data, sources
 

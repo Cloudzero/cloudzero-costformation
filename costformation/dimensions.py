@@ -114,6 +114,14 @@ class Dimension(ABC):
         """Return Dimension instances this one reads during evaluation."""
         return []
 
+    def _read(self, data: dict[str, Any]) -> Any:
+        """Return this dimension's value from evaluation ``data``, or None if it has none.
+
+        The reference comes first because a custom dimension can share its ID with a core dimension.
+        """
+        reference = self.get_reference()
+        return data[reference] if reference in data else data.get(self.get_id())
+
     @classmethod
     def evaluate(cls, data: dict[str, Any]) -> str | None:
         """Compute this dimension's value from ``data``. Overridden by GroupDimension
@@ -153,10 +161,10 @@ class _TransformedSource(ReferenceOnlyDimension):
         self.scope = scope
 
     def get_id(self) -> str:
-        return f'<{self.scope}-transformed>{self.source.get_id()}'
+        return f'<{self.scope}-transformed>{self.source.get_reference()}'
 
     def get_reference(self) -> str:
-        return self.source.get_reference()
+        return self.get_id()
 
 
 class _CoalescedSource(ReferenceOnlyDimension):
@@ -166,10 +174,10 @@ class _CoalescedSource(ReferenceOnlyDimension):
         self.sources = sources
 
     def get_id(self) -> str:
-        return f'<coalesced>{"|".join(source.get_id() for source in self.sources)}'
+        return f'<coalesced>{"|".join(source.get_reference() for source in self.sources)}'
 
     def get_reference(self) -> str:
-        return self.sources[0].get_reference()
+        return self.get_id()
 
 
 class CoreDimension(ReferenceOnlyDimension):
@@ -571,6 +579,11 @@ class AllocationDimension(Dimension):
         )
 
 
+def _input_id(dimension: Dimension) -> str:
+    """Return the ID an input for ``dimension`` is given under, the same for ``Elasticity()`` and its ``Ref``."""
+    return dimension.get_id().removeprefix('CZ:Defined:')
+
+
 class _Evaluation:
     """One ``CostFormation.evaluate`` call: resolves dimensions against a fixed set of inputs."""
 
@@ -587,7 +600,7 @@ class _Evaluation:
         # A dimension may share its ID with a core dimension it reads (``Region`` over ``Region()``).
         # An input under that ID is then the core dimension's value.
         self._external_ids = {
-            dep.get_id()
+            _input_id(dep)
             for dim in dimensions
             for dep in dim.get_dependencies()
             if dep.get_reference() not in self._by_reference
@@ -612,8 +625,11 @@ class _Evaluation:
         return self._resolved[dim_id]
 
     def _resolve_dependency(self, dependency: Dimension) -> str | None:
-        dep_id = dependency.get_id()
-        dim = self._by_reference.get(dependency.get_reference())
+        reference = dependency.get_reference()
+        if reference in self._inputs:
+            return cast('str | None', self._inputs[reference])
+        dep_id = _input_id(dependency)
+        dim = self._by_reference.get(reference)
         if dim is not None and (dep_id == dim.get_id() or dep_id not in self._inputs):
             return self._resolve(dim)
         if dep_id not in self._inputs and not self._allow_missing_inputs:
@@ -638,7 +654,7 @@ class _Evaluation:
         self._visiting.add(dim_id)
         data = dict(self._inputs)
         for dep in dim.get_dependencies():
-            data[dep.get_id()] = self._resolve_dependency(dep)
+            data[dep.get_reference()] = self._resolve_dependency(dep)
         self._visiting.discard(dim_id)
         return dim.evaluate(data)
 
