@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.0]
 
+Not published separately; these changes first ship in 0.5.1.
+
 Fixes that make local evaluation return what CloudZero returns for the same definition.
 
 ### Added
@@ -47,6 +49,8 @@ Fixes that make local evaluation return what CloudZero returns for the same defi
 - Documentation for `Clean`, `Normalize`, `Trim`, `Split` and `HasValue` now describes what they do.
 
 ## [0.4.1]
+
+Not published separately; these changes first ship in 0.5.1.
 
 ### Fixed
 - `GroupDimension.evaluate` no longer applies dimension-level `transforms` to rules and conditions that name a source themselves, even when it is the dimension's own source. As in production CFDL, those read the raw value plus only their own transforms; dimension transforms apply only to sourceless conditions and rules without a source. For example, a `GroupByRule(source=CloudProvider())` in a dimension with `transforms = [Lower()]` now evaluates to `CoreWeave`, not `coreweave`. Serialized CFDL is unchanged.
