@@ -5,7 +5,7 @@ import re
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Optional, TypeVar, Union
 
-from costformation.transforms import Split
+from costformation.transforms import apply_transforms
 
 if TYPE_CHECKING:
     from costformation.dimensions import Dimension
@@ -81,7 +81,7 @@ class _ValueCondition(Condition, Generic[T]):
                 result['Sources'] = [s.get_reference() for s in self.sources]
         elif self.source:
             result['Source'] = self.source.get_reference()
-        if self.transforms is not None:
+        if self.transforms:
             result['Transforms'] = [t.to_dict() for t in self.transforms]
         return result
 
@@ -97,35 +97,15 @@ class _ValueCondition(Condition, Generic[T]):
         """Apply ``self.transforms`` to ``value`` in order.
 
         Mirrors production CFDL: condition-level transforms wrap the source
-        ref before the comparison. A :class:`Split` whose index lands out of
-        range produces ``''``; production wraps that in ``NULLIF(..., '')``,
-        making the result NULL. We model that by returning ``None`` once any
-        Split in the chain produces ``''`` — subsequent transforms are not
-        applied (NULL propagates through ``LOWER`` etc. in Snowflake).
+        ref before the comparison. ``None`` means the result has no value.
+
+        Transforms apply only to the condition's own ``source`` / ``sources``.
+        A sourceless condition ignores them and reads the rule's (or
+        dimension's) source reference unchanged, as production does.
         """
-        if not self.transforms:
+        if not self.transforms or (self.source is None and not self.sources):
             return value
-        for t in self.transforms:
-            value = t.apply(value)
-            if isinstance(t, Split) and value == '':
-                return None
-        return value
-
-    def _inherited_source(self, source: Optional['Dimension']) -> Optional['Dimension']:
-        """Return the source a sourceless condition reads from the rule's (or dimension's) ``source``.
-
-        Without transforms of its own, the condition reads the parent's source reference,
-        parent transforms included. With its own ``transforms``, it still inherits the
-        parent's source, but its transforms *replace* the parent's rather than stacking
-        on them, so they apply to the raw value. This mirrors production CFDL, where an
-        explicit ``Source`` likewise overrides all source properties (CP-53674). Presence
-        decides, not truthiness: an explicit ``transforms=[]`` clears the parent's transforms.
-        """
-        if self.transforms is None:
-            return source
-        from costformation.dimensions import _raw_source
-
-        return _raw_source(source)
+        return apply_transforms(value, self.transforms)
 
 
 class _SourcedCondition(_ValueCondition[T]):
@@ -166,7 +146,7 @@ class _SourcedCondition(_ValueCondition[T]):
                 if self._matches(transformed):
                     return True
             return False
-        actual_source = self.source or self._inherited_source(source)
+        actual_source = self.source or source
         if actual_source is None:
             raise ValueError(f'{self._yaml_key} requires a source dimension for evaluation')
         actual_value = data.get(actual_source.get_id())
@@ -360,6 +340,7 @@ _UNSUPPORTED_CONSTRUCTS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r'\(\?<!'), 'negative lookbehind (?<!...)'),
     (re.compile(r'\(\?P<'), 'named group (?P<name>...)'),
     (re.compile(r'\(\?P='), 'named backreference (?P=name)'),
+    (re.compile(r'(?<!\\)\(\?:'), 'non-capturing group (?:...)'),
     (re.compile(r'\(\?#'), 'inline comment (?#...)'),
     (re.compile(r'\(\?[aiLmsux]+[-:)]'), 'inline flags (?i), (?s), etc.'),
     (re.compile(r'(?<!\\)\\[1-9]'), 'backreference \\1 - \\9'),
@@ -391,8 +372,8 @@ def _reject_python_only_constructs(pattern: str) -> None:
             raise ValueError(f"Matches pattern uses {name}, which Snowflake's RLIKE does not support")
 
 
-class Matches(_SourcedCondition[str]):
-    """Check if the dimension value matches a regular expression.
+class Matches(_SourcedCondition[Union[str, list[str]]]):
+    """Check if the dimension value matches a regular expression (or any of a list).
 
     Evaluation mirrors Snowflake's default ``RLIKE``:
 
@@ -413,21 +394,23 @@ class Matches(_SourcedCondition[str]):
 
     def __init__(
         self,
-        pattern: str,
+        pattern: Union[str, list[str]],
         source: Optional['Dimension'] = None,
         sources: list['Dimension'] | None = None,
         transforms: list['Transform'] | None = None,
     ):
         super().__init__(pattern, source=source, sources=sources, transforms=transforms)
-        _reject_python_only_constructs(pattern)
-        self._compiled_pattern = re.compile(_translate_posix_classes(pattern), re.ASCII)
+        self._compiled_patterns = []
+        for p in pattern if isinstance(pattern, list) else [pattern]:
+            _reject_python_only_constructs(p)
+            self._compiled_patterns.append(re.compile(_translate_posix_classes(p), re.ASCII))
 
     @property
-    def pattern(self) -> str:
+    def pattern(self) -> Union[str, list[str]]:
         return self.value
 
     def _matches(self, actual_value: str) -> bool:
-        return self._compiled_pattern.fullmatch(actual_value) is not None
+        return any(compiled.fullmatch(actual_value) for compiled in self._compiled_patterns)
 
 
 class Before(_SourcedCondition[str]):
@@ -467,13 +450,14 @@ class AfterOrEquals(_SourcedCondition[str]):
 
 
 class HasValue(_ValueCondition[bool]):
-    """Check if dimension has a non-null, non-empty value
+    """Check if dimension has a non-null value. An empty string counts as a value.
 
     Usage:
     - HasValue(True, source=dim) - check if dimension has a value
     - HasValue(False, source=dim) - check if dimension does NOT have a value
     - HasValue(source=dim) - defaults to True
     - HasValue(True, sources=[dim1, dim2]) - check if ANY dimension has a value (OR logic)
+    - HasValue(False, sources=[dim1, dim2]) - check if ANY dimension has no value (OR logic)
     - HasValue() - sourceless form using rule's default source (defaults to True)
     """
 
@@ -490,13 +474,11 @@ class HasValue(_ValueCondition[bool]):
 
     def evaluate(self, data: dict[str, Any], source: Optional['Dimension'] = None) -> bool:
         if self.sources:
-            has_val = any(self._resolved_has_value(data.get(s.get_id())) for s in self.sources)
-        else:
-            actual_source = self.source or self._inherited_source(source)
-            if actual_source is None:
-                raise ValueError('HasValue requires a source dimension for evaluation')
-            has_val = self._resolved_has_value(data.get(actual_source.get_id()))
-        return has_val if self.value else not has_val
+            return any(self._resolved_has_value(data.get(s.get_id())) == self.value for s in self.sources)
+        actual_source = self.source or source
+        if actual_source is None:
+            raise ValueError('HasValue requires a source dimension for evaluation')
+        return self._resolved_has_value(data.get(actual_source.get_id())) == self.value
 
     def _resolved_has_value(self, actual_value: Any) -> bool:
         """Apply self.transforms (if any), then check production ``IS NOT NULL`` semantics."""

@@ -38,6 +38,6 @@ The emitted YAML will contain `Source: User:Defined:SomeOtherDimension` verbatim
 
 ## When to prefer defining a real dimension
 
-Use `Ref` sparingly — it bypasses type safety and dependency tracking. When possible, import or redefine the upstream dimension so that `CostFormation.evaluate()` can resolve the full dependency chain. A `Ref`-sourced dimension can only be evaluated if you supply the referenced value in `inputs`.
+Use `Ref` sparingly — it bypasses type safety and dependency tracking. When possible, import or redefine the upstream dimension so that `CostFormation.evaluate()` can resolve the full dependency chain. `CostFormation.evaluate()` resolves a `Ref` to a dimension that is in the same `CostFormation`; for any other dimension, supply the referenced value in `inputs`.
 
 No CloudZero docs anchor — `Ref` is a Python-side construct with no CFDL counterpart.

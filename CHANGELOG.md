@@ -7,14 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0]
+
+Fixes that make local evaluation return what CloudZero returns for the same definition.
+
+### Added
+- `Lookup(path=...)` extracts a nested field, such as `metadata.team` or `items[0].name`. Emits `Path:`.
+- `Matches` and `.matches()` accept a list of patterns and match if any pattern does.
+
+### Changed
+- Definitions that CloudZero rejects now raise `ValueError` in the library:
+  - `CostFormation` with more than one dimension with the same ID. Previously the last one silently replaced the others.
+  - `Matches` patterns with a non-capturing group, `(?:...)`.
+  - `MetadataRule` values with characters other than letters, numbers, spaces and dashes.
+  - A `description` over 500 characters.
+  - A `GroupRule` without a name that reads several sources without `coalesce_sources`.
+- `Lookup.apply` returns `None` instead of `''` when there is no result, and returns numbers, booleans, objects and arrays as text instead of discarding them.
+- `CostFormation.evaluate` resolves `Ref('User:Defined:<ID>')` to the dimension with that ID in the same `CostFormation`, and references to an overridden dimension to the dimension that overrides it. Inputs and the output dimension can also be given by reference.
+
+### Fixed
+- `GroupByRule` and `MetadataRule` apply when any of their `conditions` is true. Previously all had to be true.
+- `coalesce_sources` on a `GroupDimension` is now honored during evaluation, and is emitted when `source` is a list. The source is chosen before transforms are applied.
+- Rules and dimensions with several sources try each source. Previously sourceless conditions read only the first one.
+- `MetadataRule` with `coalesce_sources` checks only the first source that has a value, its sourceless conditions read the normalized source value, and only the first name in a `values` mapping is used.
+- A `Split` or `Lookup` that finds nothing produces no value, so `HasValue(False)` matches it and `GroupByRule` skips it.
+- `Split` with a negative `index` and a `maxsplit` finds nothing.
+- `Title` no longer starts a new word after a digit or an apostrophe.
+- `HasValue(False, sources=[...])` is true when any source has no value. Previously all had to be missing.
+- A `GroupRule` without a name ends evaluation when its condition matches, even if its source has no value. Previously later rules and `default_value` were still tried.
+- An empty `default_value` evaluates to `None`.
+- A dimension that shares its ID with a core dimension it reads is evaluated instead of returning the input unchanged.
+- Documentation for `Clean`, `Normalize`, `Trim`, `Split` and `HasValue` now describes what they do.
+
 ## [0.4.1]
 
 ### Fixed
 - `GroupDimension.evaluate` no longer applies dimension-level `transforms` to rules and conditions that name a source themselves, even when it is the dimension's own source. As in production CFDL, those read the raw value plus only their own transforms; dimension transforms apply only to sourceless conditions and rules without a source. For example, a `GroupByRule(source=CloudProvider())` in a dimension with `transforms = [Lower()]` now evaluates to `CoreWeave`, not `coreweave`. Serialized CFDL is unchanged.
-- Rule-level `transforms` on `GroupRule` and `GroupByRule` follow the same scoping: they apply only to the rule's own source, which sourceless conditions and the rule's output read. Conditions that name a source read it raw. A rule with `transforms` but no `source` of its own inherits the dimension's source and applies its `transforms` to it in place of the dimension's transforms (replace, not stack), matching production CFDL as of CP-53674.
+- Rule-level `transforms` on `GroupRule` and `GroupByRule` follow the same scoping: they apply only to the rule's own source, which sourceless conditions and the rule's output read. Conditions that name a source read it raw. A rule with `transforms` but no `source` of its own now ignores them, as production does.
 - A `GroupByRule`'s sourceless gating conditions now read the transformed source value, as production does. Previously they read the raw value.
-- Condition-level `transforms` on a condition with no `source` / `sources` now replace the parent's transforms on the inherited source, matching production CFDL as of CP-53674. Previously they were applied on top of the parent's transforms.
-- On a rule or condition with no source of its own, an explicit empty list (`transforms=[]`) clears the parent's transforms and serializes as `Transforms: []`, while omitting `transforms` still inherits them.
+- Condition-level `transforms` on a condition with no `source` / `sources` are now ignored, as production does. Previously they were applied to the inherited source.
 
 ## [0.4.0]
 

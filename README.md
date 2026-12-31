@@ -69,9 +69,10 @@ Full reference documentation for every class lives in [`docs/`](./docs/README.md
 
 - `Lower`, `Upper`, `Title` — Case conversion
 - `Split` — Split by delimiter and extract index (optional `maxsplit`)
-- `Trim` — Remove leading/trailing whitespace
-- `Clean` — Remove whitespace and convert special chars to dashes
-- `Normalize` — Combined lowercase + whitespace removal + normalization
+- `Lookup` — Extract a field from JSON text by `key` or `path`
+- `Trim` — Remove leading/trailing spaces and tabs
+- `Clean` — Convert spaces and special characters to dashes
+- `Normalize` — `Clean`, then lowercase
 
 ### Allocations
 
