@@ -126,3 +126,17 @@ def test_allocation_elements_should_reject_nameless_group_rule_over_several_sour
     with pytest.raises(ValueError, match=MULTI_SOURCE_ERROR):
         block(sources=[A, B], rules=[NAMELESS])
     block(sources=[A, B], coalesce_sources=True, rules=[NAMELESS])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('pattern', ['[(?:]', '[(?=]', '[(?i)]', '[*?]', '[^(?:]', '[](?:]', r'[\](?:]', '[[:alpha:](?:]'])
+def test_matches_should_accept_special_characters_in_brackets(pattern):
+    expected = '=' if pattern == '[^(?:]' else '?'
+    assert Matches(pattern, source=A).evaluate({'Tag:A': expected})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('pattern', [r'\[(?:a)', '[a](?:b)', r'[\\](?:b)', '[[](?:a)', r'\\(?:a)', r'[\1]'])
+def test_matches_should_reject_unsupported_syntax_next_to_brackets_and_backslashes(pattern):
+    with pytest.raises(ValueError, match='non-capturing group|backreference'):
+        Matches(pattern)

@@ -340,12 +340,17 @@ _UNSUPPORTED_CONSTRUCTS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r'\(\?<!'), 'negative lookbehind (?<!...)'),
     (re.compile(r'\(\?P<'), 'named group (?P<name>...)'),
     (re.compile(r'\(\?P='), 'named backreference (?P=name)'),
-    (re.compile(r'(?<!\\)\(\?:'), 'non-capturing group (?:...)'),
+    (re.compile(r'\(\?:'), 'non-capturing group (?:...)'),
     (re.compile(r'\(\?#'), 'inline comment (?#...)'),
     (re.compile(r'\(\?[aiLmsux]+[-:)]'), 'inline flags (?i), (?s), etc.'),
-    (re.compile(r'(?<!\\)\\[1-9]'), 'backreference \\1 - \\9'),
-    (re.compile(r'(?<!\\)[*+?}]\?'), 'non-greedy quantifier *?, +?, ??, }?'),
+    (re.compile(r'[*+?}]\?'), 'non-greedy quantifier *?, +?, ??, }?'),
 ]
+
+# Snowflake rejects these even inside brackets.
+_BACKREFERENCE = re.compile(r'(?<!\\)\\[1-9]')
+
+# An escaped character or a bracket expression, in which characters such as ``(?:`` are literal.
+_LITERAL = re.compile(r'\\.|\[\^?\]?(?:\\.|\[:[a-z]+:\]|[^\]\\])*\]', re.DOTALL)
 
 
 def _translate_posix_classes(pattern: str) -> str:
@@ -367,9 +372,12 @@ def _reject_python_only_constructs(pattern: str) -> None:
     evaluate (lookarounds, named groups, inline flags, backreferences,
     non-greedy quantifiers). Catches misuse at construction time rather than
     silently passing local evaluation and failing in production."""
-    for regex, name in _UNSUPPORTED_CONSTRUCTS:
-        if regex.search(pattern):
-            raise ValueError(f"Matches pattern uses {name}, which Snowflake's RLIKE does not support")
+    syntax = _LITERAL.sub('x', pattern)
+    names = [name for regex, name in _UNSUPPORTED_CONSTRUCTS if regex.search(syntax)]
+    if _BACKREFERENCE.search(pattern):
+        names.append('backreference \\1 - \\9')
+    if names:
+        raise ValueError(f"Matches pattern uses {names[0]}, which Snowflake's RLIKE does not support")
 
 
 class Matches(_SourcedCondition[Union[str, list[str]]]):
