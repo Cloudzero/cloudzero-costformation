@@ -174,8 +174,15 @@ def _parse_lookup_path(path: str) -> list[str | int]:
             f'Lookup path {path!r} cannot be evaluated. Quote names that contain special characters, '
             'for example meta."a/b", or use key for a top-level field.'
         )
-    steps = [step.strip('[]') for step in _LOOKUP_STEP.findall(path)]
-    return [int(step) if step.isdigit() else step.strip('"\'') for step in steps]
+    steps: list[str | int] = []
+    for step in _LOOKUP_STEP.findall(path):
+        if step.startswith('['):
+            step = step[1:-1]
+        if step.isdigit():
+            steps.append(int(step))
+        else:
+            steps.append(step[1:-1] if step[0] in '"\'' else step)
+    return steps
 
 
 def _json_value_to_text(value: Any) -> str | None:

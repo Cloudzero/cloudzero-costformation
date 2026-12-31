@@ -33,7 +33,7 @@ All three share `Source` / `Sources` / `CoalesceSources`. `Transforms` is suppor
 
 - Rules run in order, and the first rule that matches decides the result. `default_value` is used only when no rule matches. A `GroupRule` without a name always matches when its condition does, so if its source has no value the result is `None`, not `default_value`.
 - The conditions of a rule are alternatives: the rule applies when **any** of them is true. Combine them with `&` to require all of them.
-- With several sources and no `coalesce_sources`, a `GroupRule` or `GroupByRule` is tried with each source in turn, and the first source that matches is used. Sourceless conditions read that source. Within an `And`, one source has to satisfy all the sourceless conditions.
+- With several sources and no `coalesce_sources`, a `GroupRule` is tried with each source in turn, and the first source that matches is used. Sourceless conditions read that source. A `GroupByRule` needs every source to have a value and joins the values into the group name; each of its sourceless conditions holds if any one source satisfies it. Within an `And`, one source has to satisfy all the sourceless conditions.
 - With `coalesce_sources`, the first source with a value is used, and the others are not tried even if the rule doesn't match. An empty string counts as a value.
 - If the rule has no source of its own, the same applies to the dimension's sources.
 
@@ -122,7 +122,7 @@ Exactly one of `source` or `sources` must be specified.
 | Argument | Purpose |
 |----------|---------|
 | `source` | Single dimension, or a list of dimensions for use with multi-placeholder `format` (`'{0} - {1}'`). |
-| `sources` | Multiple sources, tried in order. Without `coalesce_sources`, the first source that has a value and satisfies the conditions names the group. With `coalesce_sources=True`, only the first source that has a value is considered. |
+| `sources` | Multiple sources. Without `coalesce_sources`, every source must have a value, and the group name joins the values with a space or as `format` says. With `coalesce_sources=True`, only the first source that has a value is considered. |
 | `coalesce_sources` | See above. |
 | `transforms` | Applied to the source value before producing the group name. Sourceless gating conditions read the transformed value; conditions that name a source read it raw. |
 | `conditions` | Gating conditions — the rule produces a group only if at least one is true. Use `&` to require several. |

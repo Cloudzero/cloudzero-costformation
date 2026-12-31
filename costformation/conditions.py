@@ -143,7 +143,7 @@ class _SourcedCondition(_ValueCondition[T]):
     def evaluate(self, data: dict[str, Any], source: Optional['Dimension'] = None) -> bool:
         if self.sources:
             for s in self.sources:
-                v = data.get(s.get_id())
+                v = s._read(data)
                 if v is None:
                     continue
                 transformed = self._apply_transforms(str(v))
@@ -152,7 +152,7 @@ class _SourcedCondition(_ValueCondition[T]):
                 if self._matches(transformed):
                     return True
             return False
-        actual_value = data.get(self._own_or_inherited_source(source).get_id())
+        actual_value = self._own_or_inherited_source(source)._read(data)
         if actual_value is None:
             return False
         transformed = self._apply_transforms(str(actual_value))
@@ -477,8 +477,8 @@ class HasValue(_ValueCondition[bool]):
 
     def evaluate(self, data: dict[str, Any], source: Optional['Dimension'] = None) -> bool:
         if self.sources:
-            return any(self._resolved_has_value(data.get(s.get_id())) == self.value for s in self.sources)
-        return self._resolved_has_value(data.get(self._own_or_inherited_source(source).get_id())) == self.value
+            return any(self._resolved_has_value(s._read(data)) == self.value for s in self.sources)
+        return self._resolved_has_value(self._own_or_inherited_source(source)._read(data)) == self.value
 
     def _resolved_has_value(self, actual_value: Any) -> bool:
         """Apply self.transforms (if any), then check production ``IS NOT NULL`` semantics."""

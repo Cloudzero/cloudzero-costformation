@@ -462,3 +462,60 @@ def test_costformation_should_not_confuse_a_dimension_with_a_core_source_of_the_
         'Region', (GroupDimension,), {'source': core_region, 'rules': [GroupRule('US', core_region.begins_with('us-'))]}
     )
     assert CostFormation([dimension()]).evaluate({'Region': 'us-east-1'}, 'Region') == 'US'
+
+
+class CustomRegion(GroupDimension):
+    id = 'Region'
+    source = Region()
+    rules = [GroupRule('US', Region().begins_with('us-'))]
+
+
+_READ_BOTH_REGIONS = [
+    pytest.param([GroupRule('hit', CustomRegion().equals('US') & Region().equals('us-east-1'))], 'hit', id='custom-first'),
+    pytest.param([GroupRule('hit', Region().equals('us-east-1') & CustomRegion().equals('US'))], 'hit', id='core-first'),
+    pytest.param([GroupByRule(sources=[Region(), CustomRegion()])], 'us-east-1 US', id='group-by'),
+    pytest.param([GroupByRule(sources=[Region(), CustomRegion()], transforms=[Lower()])], 'us-east-1 us', id='transformed'),
+    pytest.param([GroupByRule(sources=[CustomRegion(), Region()], coalesce_sources=True)], 'US', id='coalesced'),
+    pytest.param(
+        [GroupRule('hit', Ref('User:Defined:Region').equals('US') & Ref('Region').equals('us-east-1'))], 'hit', id='ref'
+    ),
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('rules, expected', _READ_BOTH_REGIONS)
+def test_costformation_should_read_a_custom_and_a_core_dimension_with_the_same_id_separately(rules, expected):
+    downstream = type('Downstream', (GroupDimension,), {'rules': rules, 'default_value': 'default'})
+    assert CostFormation([CustomRegion(), downstream()]).evaluate({'Region': 'us-east-1'}, 'Downstream') == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('source', [Elasticity(), Ref('CZ:Defined:Elasticity')], ids=['typed', 'ref'])
+@pytest.mark.parametrize(
+    'inputs, expected',
+    [
+        pytest.param({'Tag:A': 'a'}, 'Custom', id='override-evaluated'),
+        pytest.param({'Elasticity': 'Storage'}, 'Storage', id='pinned-by-id'),
+        pytest.param({'CZ:Defined:Elasticity': 'Storage'}, 'Storage', id='pinned-by-reference'),
+        pytest.param({'MyElasticity': 'Storage'}, 'Storage', id='override-pinned'),
+    ],
+)
+def test_costformation_should_accept_an_input_for_an_overridden_dimension_however_it_is_read(source, inputs, expected):
+    downstream = type('Downstream', (GroupDimension,), {'rules': [GroupByRule(source=source)]})
+    assert CostFormation([MyElasticity(), downstream()]).evaluate(inputs, 'Downstream') == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    'path, expected',
+    [
+        ('meta."\'owner\'"', 'single'),
+        ('meta["\'owner\'"]', 'single'),
+        ('meta[\'"owner"\']', 'double'),
+        ('meta."owner"', 'plain'),
+        ("meta['owner']", 'plain'),
+    ],
+)
+def test_lookup_should_remove_only_the_enclosing_quotes_from_a_name(path, expected):
+    value = '{"meta": {"\'owner\'": "single", "\\"owner\\"": "double", "owner": "plain"}}'
+    assert Lookup(path=path).apply(value) == expected
