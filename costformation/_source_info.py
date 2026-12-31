@@ -20,7 +20,7 @@ GroupDimension) are unaffected when they inherit.
 
 from typing import TYPE_CHECKING, Any, Union
 
-from costformation.transforms import Transform
+from costformation.transforms import Transform, apply_transforms
 
 if TYPE_CHECKING:
     from costformation.dimensions import Dimension
@@ -57,6 +57,8 @@ class _SourceInfoBase:
         elif self.source is not None:
             if isinstance(self.source, list):
                 result['Source'] = [s.get_reference() for s in self.source]
+                if self.coalesce_sources:
+                    result['CoalesceSources'] = True
             else:
                 result['Source'] = self.source.get_reference()
         return result
@@ -73,10 +75,33 @@ class _SourceInfoBase:
                 refs.append(self.source)
         return refs
 
-    def _first_source_dimension(self) -> 'Dimension | None':
-        """First Dimension referenced via ``source`` / ``sources``, or None."""
-        deps = self._source_dependencies()
-        return deps[0] if deps else None
+    def _reads_several_sources(self) -> bool:
+        """Whether this level has more than one source and doesn't coalesce them into one."""
+        return len(self._source_dependencies()) > 1 and not self.coalesce_sources
+
+    def _read_sources(
+        self, data: dict[str, Any], scope: str, transforms: list[Transform]
+    ) -> tuple[dict[str, Any], list['Dimension']]:
+        """Return ``data`` plus the sources this level reads, coalesced and transformed.
+
+        Coalesced sources become one source holding the first value found; ``transforms``
+        apply after that. Otherwise each source is transformed on its own. The results are
+        stored under private keys, so anything that names a source still reads it raw.
+        Returns no sources when this level declares none and should inherit its parent's.
+        """
+        from costformation.dimensions import _CoalescedSource, _TransformedSource
+
+        sources = self._source_dependencies()
+        if self.coalesce_sources and len(sources) > 1:
+            coalesced = _CoalescedSource(sources)
+            values = (source._read(data) for source in sources)
+            data = {**data, coalesced.get_id(): next((v for v in values if v is not None), None)}
+            sources = [coalesced]
+        if transforms:
+            transformed = [_TransformedSource(source, scope) for source in sources]
+            data = {**data, **{t.get_id(): apply_transforms(t.source._read(data), transforms) for t in transformed}}
+            return data, list(transformed)
+        return data, sources
 
 
 class _SourceInfoBlock(_SourceInfoBase):

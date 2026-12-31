@@ -119,8 +119,8 @@ def test_lookup_apply_should_resolve_key_from_serialized_dict(key, serialized, e
         pytest.param('[' * 100_000 + ']' * 100_000, id='deeply-nested-json-recursion'),
     ],
 )
-def test_lookup_apply_should_return_empty_string_when_key_unresolved(serialized):
-    assert transforms.Lookup('foo').apply(serialized) == ''
+def test_lookup_apply_should_return_none_when_key_unresolved(serialized):
+    assert transforms.Lookup('foo').apply(serialized) is None
 
 
 @pytest.mark.unit

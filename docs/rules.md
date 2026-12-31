@@ -1,6 +1,6 @@
 # Rules
 
-Rules live inside a `GroupDimension`'s `rules` list. Each rule maps matching rows to an output group. Rules are evaluated in order; the first rule that produces a non-`None` result wins.
+Rules live inside a `GroupDimension`'s `rules` list. Each rule maps matching rows to an output group. Rules are evaluated in order; the first rule that matches wins.
 
 CloudZero docs: [CFDL Guide → Rule types](https://docs.cloudzero.com/docs/costformation-definition-language-guide#rule-types).
 
@@ -29,6 +29,14 @@ All three share `Source` / `Sources` / `CoalesceSources`. `Transforms` is suppor
 | `Format` | — | ✓ | ✓ |
 | `Values` | — | — | ✓ |
 
+## Evaluating rules
+
+- Rules run in order, and the first rule that matches decides the result. `default_value` is used only when no rule matches. A `GroupRule` without a name always matches when its condition does, so if its source has no value the result is `None`, not `default_value`.
+- The conditions of a rule are alternatives: the rule applies when **any** of them is true. Combine them with `&` to require all of them.
+- With several sources and no `coalesce_sources`, a `GroupRule` is tried with each source in turn, and the first source that matches is used. Sourceless conditions read that source. A `GroupByRule` needs every source to have a value and joins the values into the group name; each of its sourceless conditions holds if any one source satisfies it. Within an `And`, one source has to satisfy all the sourceless conditions.
+- With `coalesce_sources`, the first source with a value is used, and the others are not tried even if the rule doesn't match. An empty string counts as a value.
+- If the rule has no source of its own, the same applies to the dimension's sources.
+
 ---
 
 ## `GroupRule`
@@ -55,11 +63,11 @@ GroupRule(
 
 | Argument | Purpose |
 |----------|---------|
-| `name` | The output group name — returned by `evaluate` when the condition matches. If empty, no `Name:` is emitted. |
+| `name` | The output group name — returned by `evaluate` when the condition matches. If empty, no `Name:` is emitted and the group is named after the source value. Such a rule can't read several sources unless they are coalesced. |
 | `condition` | The condition that triggers this rule. Compose with `&` / `\|` / `~`. |
 | `source` | Optional single-source override. When set, sourceless conditions in this rule resolve against it instead of the dimension's source. |
-| `sources` | Optional multi-source override (emitted as YAML `Sources:`). The first source is used as the primary for sourceless conditions. |
-| `coalesce_sources` | With `sources`, emits `CoalesceSources: true` so CFDL uses the first non-null value across sources. |
+| `sources` | Optional multi-source override (emitted as YAML `Sources:`). The rule matches if any of the sources satisfies its condition. |
+| `coalesce_sources` | Emits `CoalesceSources: true`: sourceless conditions read only the first source that has a value. |
 | `transforms` | Applied to the rule's own `source` / `sources` value, which sourceless conditions read. Conditions that name a source read it raw. Ignored when the rule has no source of its own; dimension-level transforms never apply to a rule that has one. |
 
 ### Example
@@ -114,10 +122,10 @@ Exactly one of `source` or `sources` must be specified.
 | Argument | Purpose |
 |----------|---------|
 | `source` | Single dimension, or a list of dimensions for use with multi-placeholder `format` (`'{0} - {1}'`). |
-| `sources` | Multiple sources. Without `coalesce_sources`, each produces its own group. With `coalesce_sources=True`, sources are tried in order and the first non-null is used. |
+| `sources` | Multiple sources. Without `coalesce_sources`, every source must have a value, and the group name joins the values with a space or as `format` says. With `coalesce_sources=True`, only the first source that has a value is considered. |
 | `coalesce_sources` | See above. |
 | `transforms` | Applied to the source value before producing the group name. Sourceless gating conditions read the transformed value; conditions that name a source read it raw. |
-| `conditions` | Gating conditions — if any is false, the rule produces no group. |
+| `conditions` | Gating conditions — the rule produces a group only if at least one is true. Use `&` to require several. |
 | `format` | Optional format string (e.g., `'svc: {0}'`) applied to the final group name. |
 
 ### Example
@@ -146,7 +154,7 @@ GroupByRule(
 
 ### Evaluation
 
-`GroupByRule.evaluate(data, dim_source)` returns the (coalesced, transformed, formatted) source value if all conditions pass and the source has a value; otherwise `None`.
+`GroupByRule.evaluate(data, dim_source)` returns the (coalesced, transformed, formatted) source value if the source has a value and at least one condition is true (or there are none); otherwise `None`.
 
 ---
 
@@ -176,10 +184,10 @@ Exactly one of `source` or `sources` must be specified; `values` is required.
 |----------|---------|
 | `source` | One dimension or a list of dimensions to search (emitted as YAML `Source: ...`). |
 | `sources` | Alternative to `source` (emitted as YAML `Sources:`); pair with `coalesce_sources` for first-non-null semantics. |
-| `coalesce_sources` | With `sources`, emits `CoalesceSources: true`. |
-| `values` | Ordered list of patterns. Plain strings match as substrings; dicts are `{output_name: [substring, ...]}` — any substring match yields `output_name`. |
+| `coalesce_sources` | Emits `CoalesceSources: true`: only the first source that has a value is searched. |
+| `values` | Ordered list of patterns. Plain strings match as substrings; dicts are `{output_name: [substring, ...]}` — any substring match yields `output_name`. Use one name per dict; only the first is used. Names and patterns can contain only letters, numbers, spaces and dashes. |
 | `format` | Optional format string applied to the returned name. |
-| `conditions` | Gating conditions — all must pass, else the rule produces no match. |
+| `conditions` | Gating conditions — the rule applies only if at least one is true. Use `&` to require several. Sourceless conditions read the source value as `Normalize` would write it (`Amazon EC2` is read as `amazon-ec2`). |
 
 `MetadataRule` does **not** accept `transforms` — passing it raises `TypeError`.
 
@@ -222,4 +230,4 @@ MetadataRule(
 
 ### Evaluation
 
-Sources are checked in order; the first source with a value is used. Patterns are checked in order; the first pattern with a substring hit returns. If `format` is set, the returned name is run through `format.format(name)`.
+Source values and patterns are both compared as `Normalize` would write them. Patterns are checked in order, each against every source; the first pattern found in any source returns. With `coalesce_sources`, only the first source that has a value is checked. If `format` is set, the returned name is run through `format.format(name)`.
