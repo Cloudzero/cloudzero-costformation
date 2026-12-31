@@ -198,6 +198,8 @@ The following Python-regex features are rejected with `ValueError` because Snowf
 - Backreferences in the match pattern: `\1` – `\9`
 - Non-greedy quantifiers: `*?`, `+?`, `??`, `}?`
 
+Inside brackets these characters are literal, so patterns such as `[(?:]` and `[*?]` are accepted. Backreferences are rejected there too.
+
 Use POSIX bracket classes or plain character classes for Unicode/Locale concerns; use explicit alternation or `.*?` substitutes where you'd reach for non-greedy.
 
 Exposes the original (pre-translation) pattern via the `.pattern` property.

@@ -23,9 +23,11 @@ from costformation import (
     Or,
     Ref,
     Region,
+    Rule,
     Split,
     Tag,
     Title,
+    Upper,
 )
 
 A, B, C = Tag('A'), Tag('B'), Tag('C')
@@ -519,3 +521,45 @@ def test_costformation_should_accept_an_input_for_an_overridden_dimension_howeve
 def test_lookup_should_remove_only_the_enclosing_quotes_from_a_name(path, expected):
     value = '{"meta": {"\'owner\'": "single", "\\"owner\\"": "double", "owner": "plain"}}'
     assert Lookup(path=path).apply(value) == expected
+
+
+# --- Custom rule types ---
+
+
+class CustomRule(Rule):
+    """A rule type defined outside the library, which implements only the public methods."""
+
+    def evaluate(self, data, dim_source):
+        value = data.get(dim_source.get_id()) if dim_source is not None else 'no source'
+        return f'custom {value}' if value else None
+
+    def to_dict(self):
+        return {'Type': 'Group', 'Name': 'custom'}
+
+
+class CustomGroupRule(GroupRule):
+    def evaluate(self, data, dim_source):
+        name = super().evaluate(data, dim_source)
+        return f'custom {name}' if name else None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    'attributes, data, expected',
+    [
+        pytest.param({'source': A}, {'Tag:A': 'x'}, 'custom x', id='one-source'),
+        pytest.param({'source': [A, B]}, {'Tag:B': 'y'}, 'custom y', id='tries-each-source'),
+        pytest.param({'source': A, 'transforms': [Upper()]}, {'Tag:A': 'x'}, 'custom X', id='transformed-source'),
+        pytest.param({}, {}, 'custom no source', id='no-source'),
+        pytest.param({'source': A, 'default_value': 'none'}, {}, 'none', id='no-match'),
+    ],
+)
+def test_dimension_should_use_a_custom_rules_evaluate(attributes, data, expected):
+    assert _evaluate(data, rules=[CustomRule()], **attributes) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('data, expected', [({'Tag:B': 'x'}, 'custom match'), ({'Tag:A': 'y'}, 'later')])
+def test_dimension_should_use_an_overridden_evaluate_of_a_built_in_rule(data, expected):
+    rules = [CustomGroupRule('match', Equals('x')), GroupRule('later', HasValue(True, source=A))]
+    assert _evaluate(data, source=[A, B], rules=rules) == expected

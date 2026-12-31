@@ -43,6 +43,7 @@ Fixes that make local evaluation return what CloudZero returns for the same defi
 - A `GroupRule` without a name ends evaluation when its condition matches, even if its source has no value. Previously later rules and `default_value` were still tried.
 - An empty `default_value` evaluates to `None`.
 - A dimension that shares its ID with a core dimension it reads is evaluated instead of returning the input unchanged.
+- `Matches` no longer rejects patterns with special characters inside brackets or after a backslash, such as `[*?]`.
 - Documentation for `Clean`, `Normalize`, `Trim`, `Split` and `HasValue` now describes what they do.
 
 ## [0.4.1]

@@ -93,6 +93,7 @@ class Rule(_SourceInfoBase, ABC):
 
     _TYPE: str = ''
 
+    @abstractmethod
     def evaluate(self, data: dict[str, Any], dim_source: 'Dimension | None') -> str | None:
         """Evaluate this rule against ``data``.
 
@@ -100,12 +101,19 @@ class Rule(_SourceInfoBase, ABC):
         ``dim_source`` is the dimension-level source used as a fallback when
         the rule has no source and a sourceless condition needs one.
         """
-        match = self._match(data, [dim_source] if dim_source is not None else [])
-        return match.name if match is not None else None
 
-    @abstractmethod
     def _match(self, data: dict[str, Any], dim_sources: list['Dimension']) -> _RuleMatch | None:
-        """Return the match, or None if evaluation should go on to the next rule."""
+        """Return the match, or None if evaluation should go on to the next rule.
+
+        Calls ``evaluate`` with each dimension-level source until one gives a name, so rule
+        types defined outside the library only need the public methods.
+        """
+        sources: list[Dimension | None] = [*dim_sources] or [None]
+        for source in sources:
+            name = self.evaluate(data, source)
+            if name is not None:
+                return _RuleMatch(name)
+        return None
 
     @abstractmethod
     def to_dict(self) -> dict[str, Any]:
@@ -120,7 +128,24 @@ class Rule(_SourceInfoBase, ABC):
         return self._source_dependencies()
 
 
-class GroupRule(_SourceInfoBlock, Rule):
+class _BuiltInRule(Rule):
+    """Base for the library's own rules, which see all the dimension-level sources at once."""
+
+    def evaluate(self, data: dict[str, Any], dim_source: 'Dimension | None') -> str | None:
+        match = self._match_sources(data, [dim_source] if dim_source is not None else [])
+        return match.name if match is not None else None
+
+    def _match(self, data: dict[str, Any], dim_sources: list['Dimension']) -> _RuleMatch | None:
+        if type(self).evaluate is not _BuiltInRule.evaluate:  # a subclass overrides it
+            return super()._match(data, dim_sources)
+        return self._match_sources(data, dim_sources)
+
+    @abstractmethod
+    def _match_sources(self, data: dict[str, Any], dim_sources: list['Dimension']) -> _RuleMatch | None:
+        """Return the match, or None if evaluation should go on to the next rule."""
+
+
+class GroupRule(_SourceInfoBlock, _BuiltInRule):
     """Static-name group rule (CFDL ``Type: Group``).
 
     Matches a single condition and produces a fixed group name when it fires.
@@ -182,7 +207,7 @@ class GroupRule(_SourceInfoBlock, Rule):
                 'Set coalesce_sources=True, give the rule a name, or use one source.'
             )
 
-    def _match(self, data: dict[str, Any], dim_sources: list['Dimension']) -> _RuleMatch | None:
+    def _match_sources(self, data: dict[str, Any], dim_sources: list['Dimension']) -> _RuleMatch | None:
         """Match when the condition holds.
 
         Sourceless conditions read the rule's sources with its transforms applied,
@@ -213,7 +238,7 @@ class GroupRule(_SourceInfoBlock, Rule):
         return self._source_dependencies() + self.condition.get_dependencies()
 
 
-class GroupByRule(_SourceInfoBlock, Rule):
+class GroupByRule(_SourceInfoBlock, _BuiltInRule):
     """Dynamic-name group rule (CFDL ``Type: GroupBy``).
 
     Produces one group per distinct value of the source dimension(s).
@@ -262,7 +287,7 @@ class GroupByRule(_SourceInfoBlock, Rule):
             result['Format'] = self.format
         return result
 
-    def _match(self, data: dict[str, Any], dim_sources: list['Dimension']) -> _RuleMatch | None:
+    def _match_sources(self, data: dict[str, Any], dim_sources: list['Dimension']) -> _RuleMatch | None:
         """Match when every source has a value and, if there are conditions, at least one holds.
 
         Coalesced sources count as a single source. The default format joins the
@@ -286,7 +311,7 @@ class GroupByRule(_SourceInfoBlock, Rule):
         return refs
 
 
-class MetadataRule(Rule):
+class MetadataRule(_BuiltInRule):
     """Substring-matching group rule (CFDL ``Type: Metadata``).
 
     Searches one or more sources for substring matches against ``values``. Plain
@@ -344,7 +369,7 @@ class MetadataRule(Rule):
             result['Conditions'] = [c.to_dict() for c in self.conditions]
         return result
 
-    def _match(self, data: dict[str, Any], dim_sources: list['Dimension']) -> _RuleMatch | None:
+    def _match_sources(self, data: dict[str, Any], dim_sources: list['Dimension']) -> _RuleMatch | None:
         """Match on the first pattern that any source contains, if at least one condition holds.
 
         Iterates **patterns first** (matching production, which unrolls a Metadata
